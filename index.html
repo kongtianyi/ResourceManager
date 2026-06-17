@@ -1,0 +1,240 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>PicSort · 照片智能整理 — 使用指南</title>
+<style>
+  :root{
+    --bg:#f6f7fb; --card:#ffffff; --ink:#1f2430; --muted:#69707d;
+    --brand:#4c6fff; --brand-soft:#eaf0ff; --line:#e8ebf2;
+    --ok:#2bb673; --warn:#f0a500; --shadow:0 8px 30px rgba(31,36,48,.07);
+    --radius:16px;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--ink);
+    font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;
+    line-height:1.75;}
+  .wrap{max-width:980px;margin:0 auto;padding:0 22px}
+  a{color:var(--brand);text-decoration:none}
+  /* Hero */
+  header.hero{background:linear-gradient(135deg,#4c6fff,#7a5cff);color:#fff;padding:64px 0 72px}
+  .hero .wrap{text-align:center}
+  .logo{display:inline-flex;align-items:center;gap:12px;font-weight:800;font-size:22px;letter-spacing:.5px}
+  .logo .dot{width:14px;height:14px;border-radius:4px;background:#fff;display:inline-block;transform:rotate(45deg)}
+  h1{font-size:40px;margin:22px 0 10px;font-weight:800;letter-spacing:.5px}
+  .tagline{font-size:18px;opacity:.95;margin:0 auto;max-width:680px}
+  .hero-badges{margin-top:26px;display:flex;gap:10px;justify-content:center;flex-wrap:wrap}
+  .badge{background:rgba(255,255,255,.16);border:1px solid rgba(255,255,255,.28);
+    padding:7px 14px;border-radius:999px;font-size:14px}
+  /* Sections */
+  section{padding:48px 0}
+  h2{font-size:26px;margin:0 0 6px;font-weight:800}
+  .sub{color:var(--muted);margin:0 0 26px}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:var(--radius);
+    box-shadow:var(--shadow);padding:22px 24px}
+  .grid{display:grid;gap:16px}
+  .g2{grid-template-columns:1fr 1fr}
+  .g3{grid-template-columns:1fr 1fr 1fr}
+  @media(max-width:760px){.g2,.g3{grid-template-columns:1fr}}
+  .step-no{width:34px;height:34px;border-radius:10px;background:var(--brand-soft);color:var(--brand);
+    font-weight:800;display:flex;align-items:center;justify-content:center;margin-bottom:12px}
+  .pill{display:inline-block;background:var(--brand-soft);color:var(--brand);
+    border-radius:8px;padding:2px 10px;font-size:13px;font-weight:700;margin-bottom:8px}
+  .cat{display:flex;gap:12px;align-items:flex-start}
+  .cat .sw{width:10px;height:10px;border-radius:50%;margin-top:9px;flex:0 0 auto}
+  .muted{color:var(--muted)}
+  .kpi{display:flex;gap:14px;flex-wrap:wrap;justify-content:center;margin-top:8px}
+  .kpi .k{background:rgba(255,255,255,.14);border-radius:12px;padding:12px 18px;text-align:center}
+  .kpi .num{font-size:24px;font-weight:800}
+  .note{border-left:4px solid var(--brand);background:#fbfcff;padding:12px 16px;border-radius:8px}
+  .note.ok{border-color:var(--ok);background:#f3fbf7}
+  .note.warn{border-color:var(--warn);background:#fffaf0}
+  details{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:4px 18px;margin:10px 0}
+  details summary{cursor:pointer;font-weight:700;padding:12px 0;list-style:none}
+  details summary::-webkit-details-marker{display:none}
+  details summary::before{content:"＋";color:var(--brand);font-weight:800;margin-right:10px}
+  details[open] summary::before{content:"－"}
+  details .body{padding:0 0 14px;color:#3a4151}
+  ol.flow{counter-reset:s;list-style:none;padding:0}
+  ol.flow li{position:relative;padding:10px 0 10px 40px;border-bottom:1px dashed var(--line)}
+  ol.flow li:last-child{border:0}
+  ol.flow li::before{counter-increment:s;content:counter(s);position:absolute;left:0;top:10px;
+    width:26px;height:26px;background:var(--brand);color:#fff;border-radius:8px;
+    display:flex;align-items:center;justify-content:center;font-weight:700;font-size:14px}
+  footer{padding:36px 0 60px;color:var(--muted);text-align:center;font-size:14px}
+  code{background:#eef1f8;padding:2px 7px;border-radius:6px;font-size:.92em}
+</style>
+</head>
+<body>
+
+<header class="hero">
+  <div class="wrap">
+    <div class="logo"><span class="dot"></span> PicSort</div>
+    <h1>一键把上万张乱照片，整理得明明白白</h1>
+    <p class="tagline">认得出"你本人"，分得清人物、合照、风景、聊天记录、截图、表情包……还能整理视频。全程在你自己的电脑上完成，不上传、不删原图。</p>
+    <div class="hero-badges">
+      <span class="badge">本地离线 · 不联网上传</span>
+      <span class="badge">只复制 · 绝不删原图</span>
+      <span class="badge">认得出你本人</span>
+      <span class="badge">照片 + 视频都能整</span>
+    </div>
+    <div class="kpi">
+      <div class="k"><div class="num">8 大类</div><div>自动归档</div></div>
+      <div class="k"><div class="num">按年份</div><div>再分一层</div></div>
+      <div class="k"><div class="num">3 步</div><div>就能开始</div></div>
+    </div>
+  </div>
+</header>
+
+<section>
+  <div class="wrap">
+    <h2>这是个什么工具？</h2>
+    <p class="sub">用大白话说——它帮你把"相机、手机、微信 QQ 存的、东一张西一张"的照片视频，自动分门别类放好。</p>
+    <div class="card">
+      <p style="margin:0">你只要做两件事：<b>① 告诉它"我长什么样"</b>（放几张你的照片当样例）、<b>② 选好"从哪整理、整理到哪"</b>，然后点"开始"。剩下的它自己干：</p>
+      <ul style="margin:14px 0 0">
+        <li>认出哪些是<b>你本人</b>、哪些是<b>合照</b>、哪些是<b>别人</b>；</li>
+        <li>把<b>风景</b>、<b>聊天截图</b>、<b>普通截图</b>、<b>表情包</b>、<b>其他</b>各归各位；</li>
+        <li>人物 / 合照 / 风景这些，还会<b>按年份</b>再分一层（2023、2024…）；</li>
+        <li>把同一类的<b>视频也混在一起</b>放好。</li>
+      </ul>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <h2>三步开始用</h2>
+    <p class="sub">第一次用大概花几分钟；之后再整理新照片，点一下就行。</p>
+    <div class="grid g3">
+      <div class="card">
+        <div class="step-no">1</div>
+        <div class="pill">人物库</div>
+        <h3 style="margin:.2em 0">告诉它"你是谁"</h3>
+        <p class="muted" style="margin:0">在"人物库"里新建一个人（比如"我"），拖进 5–15 张你的清晰正脸照。它会自动框出脸让你确认。家人、朋友也可以各建一个。</p>
+      </div>
+      <div class="card">
+        <div class="step-no">2</div>
+        <div class="pill">任务配置</div>
+        <h3 style="margin:.2em 0">选好"从哪到哪"</h3>
+        <p class="muted" style="margin:0">选要整理的文件夹（可多选），再选整理结果放哪。其它保持默认即可：只复制不删、按年份分层、自动用显卡加速。</p>
+      </div>
+      <div class="card">
+        <div class="step-no">3</div>
+        <div class="pill">运行</div>
+        <h3 style="margin:.2em 0">点"开始"，等它跑完</h3>
+        <p class="muted" style="margin:0">进度条、剩余时间、实时分类数量都看得见。跑完在"结果"页一键打开整理好的文件夹。</p>
+      </div>
+    </div>
+    <div class="note ok" style="margin-top:18px">放心：整个过程<strong>只把照片复制一份</strong>到新文件夹，<strong>不会改动或删除你的原始照片</strong>。</div>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <h2>界面长什么样（四个标签页）</h2>
+    <p class="sub">打开软件，上方有四个标签，从左到右就是使用顺序。</p>
+    <div class="grid g2">
+      <div class="card"><span class="pill">① 人物库</span>
+        <p style="margin:6px 0 0">登记你想认出来的人。每人放几张样例脸照；如果一张照片里有好几个人，会弹出来让你点选哪张脸是 TA。可随时增删。</p></div>
+      <div class="card"><span class="pill">② 任务配置</span>
+        <p style="margin:6px 0 0">设置输入文件夹、输出文件夹，以及整理规则（增量/覆盖、是否含视频、按年份分层、显卡或 CPU）。一般默认就很好。</p></div>
+      <div class="card"><span class="pill">③ 运行</span>
+        <p style="margin:6px 0 0">点"开始"。这里有进度条、预计剩余时间、每一类已经整理了多少、以及实时日志。可随时暂停 / 继续 / 取消。</p></div>
+      <div class="card"><span class="pill">④ 结果</span>
+        <p style="margin:6px 0 0">跑完显示总结：一共整理了多少、各类各有多少。两个按钮直达整理好的文件夹和明细表格。</p></div>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <h2>它会自动分成这些类</h2>
+    <p class="sub">所有类别都会按年份再分一层子文件夹（2023、2024…）。</p>
+    <div class="grid g2">
+      <div class="card grid" style="gap:14px">
+        <div class="cat"><span class="sw" style="background:#4c6fff"></span><div><b>自己</b><div class="muted">只有你一个人的照片</div></div></div>
+        <div class="cat"><span class="sw" style="background:#7a5cff"></span><div><b>合照</b><div class="muted">两人及以上的合影；若两位都已登记，会单独建「<b>甲&amp;乙</b>」子文件夹</div></div></div>
+        <div class="cat"><span class="sw" style="background:#2bb673"></span><div><b>人物 / 姓名</b><div class="muted">你登记过的家人、朋友各自的单人照</div></div></div>
+        <div class="cat"><span class="sw" style="background:#f0a500"></span><div><b>其他人</b><div class="muted">有人，但不是你也不是登记过的人</div></div></div>
+      </div>
+      <div class="card grid" style="gap:14px">
+        <div class="cat"><span class="sw" style="background:#19b3c6"></span><div><b>风景</b><div class="muted">没有人的实景照：山海、街景、花草、建筑</div></div></div>
+        <div class="cat"><span class="sw" style="background:#e0607e"></span><div><b>聊天记录</b><div class="muted">微信 / QQ 等聊天截图</div></div></div>
+        <div class="cat"><span class="sw" style="background:#8a93a6"></span><div><b>屏幕截图</b><div class="muted">App、网页、游戏等其它截图</div></div></div>
+        <div class="cat"><span class="sw" style="background:#c79a4b"></span><div><b>表情包 / 其他</b><div class="muted">表情贴纸 gif，以及食物、物品、文档等杂项</div></div></div>
+      </div>
+    </div>
+    <div class="note" style="margin-top:18px">视频会和照片<strong>混在同一个类别文件夹</strong>里（不单独放），方便你按主题一起浏览。</div>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <h2>你最关心的几件事</h2>
+    <div class="grid g2">
+      <div class="card"><b>不会上传</b><p class="muted" style="margin:6px 0 0">全部在你电脑本地完成，照片和人脸信息都不出本机。</p></div>
+      <div class="card"><b>不会丢照片</b><p class="muted" style="margin:6px 0 0">默认只"复制"一份到新文件夹，原始照片原封不动。</p></div>
+      <div class="card"><b>不怕重复跑</b><p class="muted" style="margin:6px 0 0">再次整理时只处理"新增的"，已经整理过的会跳过，不会重复。</p></div>
+      <div class="card"><b>不覆盖你的调整</b><p class="muted" style="margin:6px 0 0">你手动挪动 / 删除过的整理结果，下次再跑不会被还原或覆盖。</p></div>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <h2>整理之后我能干什么</h2>
+    <ol class="flow card">
+      <li><b>浏览</b>：打开输出文件夹，按"类别 → 年份"一层层看，找照片很快。</li>
+      <li><b>微调</b>：个别分错的，直接拖到正确文件夹即可——下次再跑也不会被改回去。</li>
+      <li><b>腾空间</b>：确认整理结果满意后，原始那批"已整理"的文件会被放进一个统一的"已整理"文件夹，你检查无误就能放心删除、释放硬盘。</li>
+      <li><b>看明细</b>：输出目录里的 <code>report.csv</code> 记录了每张照片被分到哪、为什么；<code>README_产物说明.txt</code> 解释每个文件夹的含义。</li>
+    </ol>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <h2>常见问题</h2>
+    <details><summary>我完全不懂电脑，能用吗？</summary>
+      <div class="body">能。日常使用只在四个标签页里点几下：放样例照、选文件夹、点开始、看结果。不需要敲任何命令。</div></details>
+    <details><summary>会把我的照片传到网上吗？</summary>
+      <div class="body">不会。整个识别、分类、复制都在你自己的电脑上完成，不联网上传任何照片或人脸信息。</div></details>
+    <details><summary>会不会把我的原图弄乱或删掉？</summary>
+      <div class="body">不会。默认是"只复制"——把照片复制一份到整理好的新文件夹，原文件夹和原图完全不动。只有你亲自去删"已整理"文件夹时才会真正释放空间。</div></details>
+    <details><summary>它怎么知道哪张是"我"？</summary>
+      <div class="body">你在"人物库"里放的几张样例脸照，就是它的"参考"。它把每张脸变成一串数字指纹，再和样例比对，像不像就知道是不是你。给的样例越清晰、角度越多，认得越准。</div></details>
+    <details><summary>认错了 / 分错了怎么办？</summary>
+      <div class="body">两招：① 给对应的人多补几张清晰样例，或把识别"阈值"调高一点（更严格）；② 直接把分错的照片拖到正确文件夹，下次再跑不会被改回。</div></details>
+    <details><summary>iPhone 的 HEIC、实况照片(MOV)能认吗？</summary>
+      <div class="body">能。HEIC（哪怕扩展名被改成 .jpg）都能正常读；实况照片的视频会自动和它配对的照片归到同一类。</div></details>
+    <details><summary>有些文件没被整理？</summary>
+      <div class="body">极少数是源文件本身损坏 / 不完整（比如没下载完整、0 字节）。这类会原样留着不动，并列进 <code>unreadable.txt</code> 方便你自己检查，绝不误删。</div></details>
+    <details><summary>照片特别多（上万张）会不会很慢？</summary>
+      <div class="body">有显卡（如 RTX 系列）会快很多，上万张通常十几到几十分钟；没有显卡用 CPU 也能跑，只是慢一些。跑的过程中可随时暂停，关掉后再开会接着上次进度。</div></details>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <h2>遇到问题怎么办</h2>
+    <div class="card grid g2">
+      <div><b>软件打不开 / 闪退</b><p class="muted" style="margin:6px 0 0">第一次启动需要联网下载一次 AI 模型（约 1GB），请耐心等一两分钟；之后就能离线用。</p></div>
+      <div><b>提示"已有任务在运行"</b><p class="muted" style="margin:6px 0 0">同一个输出目录同一时间只能跑一个任务。等上一个跑完，或重开软件即可。</p></div>
+      <div><b>速度很慢</b><p class="muted" style="margin:6px 0 0">在"任务配置"里把算力设为"GPU"，并确认显卡驱动正常；否则它会用较慢的 CPU。</p></div>
+      <div><b>想重新来一遍</b><p class="muted" style="margin:6px 0 0">在"任务配置"选"完全覆盖"模式，它会忽略历史记录、把所有照片重新分类到一个新的输出目录。</p></div>
+    </div>
+    <div class="note warn" style="margin-top:18px">小提示：删除原文件前，先到输出目录抽看几张，确认分得满意；"已整理"文件夹在你确认前一直保留，随时能把照片按原路径移回去。</div>
+  </div>
+</section>
+
+<footer>
+  <div class="wrap">
+    PicSort · 本地照片智能整理工具　|　完全离线 · 不上传 · 不删原图<br>
+    技术细节见同目录 <code>TECH_DESIGN.md</code>；安装与打包见 <code>README.md</code>。
+  </div>
+</footer>
+
+</body>
+</html>

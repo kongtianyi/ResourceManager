@@ -1,0 +1,183 @@
+# -*- coding: utf-8 -*-
+"""人脸聚类标注页签：一键扫脸→聚类→每个聚类给代表脸→打标谁是谁→写入人物库。"""
+import os, traceback
+import numpy as np
+from PySide6.QtCore import QThread, Signal, Qt
+from PySide6.QtGui import QImage, QPixmap
+from PySide6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton,
+                               QLineEdit, QFileDialog, QScrollArea, QGridLayout, QCheckBox,
+                               QFrame, QMessageBox, QProgressBar)
+from ..gallery import Gallery
+from ..face_engine import FaceEngine
+from ..models import DEFAULT_EXCLUDE
+from .. import cluster as C
+
+
+def np_to_pix(arr, size=120):
+    arr = np.ascontiguousarray(arr)
+    h, w = arr.shape[:2]
+    qi = QImage(arr.data, w, h, 3 * w, QImage.Format_RGB888)
+    return QPixmap.fromImage(qi.copy()).scaled(size, size, Qt.KeepAspectRatio, Qt.SmoothTransformation)
+
+
+class ClusterWorker(QThread):
+    sig_phase = Signal(str)
+    sig_prog = Signal(int, int, int)      # done, total, faces
+    sig_done = Signal(object)             # list of card dicts
+    sig_err = Signal(str)
+
+    def __init__(self, folder, device='auto'):
+        super().__init__()
+        self.folder = folder
+        self.device = device
+        self.items = []
+        self.cards = []
+
+    def run(self):
+        try:
+            self.sig_phase.emit("加载模型…")
+            fe = FaceEngine(self.device); fe.load()
+            self.sig_phase.emit("扫描人脸…")
+            items = C.scan_faces([self.folder], fe, exclude=DEFAULT_EXCLUDE,
+                                 progress=lambda d, t, f: self.sig_prog.emit(d, t, f))
+            self.sig_phase.emit("聚类中…")
+            clusters = C.cluster_faces(items)
+            cards = []
+            for idxs in clusters[:60]:
+                rep = C.representative(items, idxs)
+                cards.append({'idxs': idxs, 'count': len(idxs), 'rgb': C.crop_face(items[rep]), 'rep': rep})
+            self.items = items
+            self.cards = cards
+            self.sig_done.emit(cards)
+        except Exception:
+            self.sig_err.emit(traceback.format_exc())
+
+
+class ClusterTab(QWidget):
+    def __init__(self, state):
+        super().__init__()
+        self.state = state
+        self.worker = None
+        self.card_widgets = []     # [(card_dict, name_edit, self_chk)]
+        self._build()
+
+    def _build(self):
+        v = QVBoxLayout(self)
+        top = QHBoxLayout()
+        top.addWidget(QLabel("扫描目录："))
+        self.ed_dir = QLineEdit(self.state.cfg.output or "")
+        self.ed_dir.setPlaceholderText("默认填你的输出目录（已整理好的照片）")
+        top.addWidget(self.ed_dir, 1)
+        b_br = QPushButton("浏览"); b_br.clicked.connect(self._browse); top.addWidget(b_br)
+        self.b_scan = QPushButton("① 一键扫脸并聚类"); self.b_scan.clicked.connect(self._scan)
+        top.addWidget(self.b_scan)
+        v.addLayout(top)
+
+        self.lbl = QLabel("提示：扫描会对目录里所有照片检测人脸并把同一个人聚到一起；"
+                          "随后给每组一张代表脸，你填上是谁即可。")
+        self.lbl.setWordWrap(True); v.addWidget(self.lbl)
+        self.pbar = QProgressBar(); v.addWidget(self.pbar)
+
+        self.scroll = QScrollArea(); self.scroll.setWidgetResizable(True)
+        self.holder = QWidget(); self.grid = QGridLayout(self.holder)
+        self.scroll.setWidget(self.holder)
+        v.addWidget(self.scroll, 1)
+
+        bottom = QHBoxLayout(); bottom.addStretch(1)
+        self.b_save = QPushButton("② 保存标注到人物库"); self.b_save.clicked.connect(self._save)
+        self.b_save.setEnabled(False)
+        bottom.addWidget(self.b_save)
+        v.addLayout(bottom)
+
+    def _browse(self):
+        d = QFileDialog.getExistingDirectory(self, "选择要扫描的目录")
+        if d:
+            self.ed_dir.setText(d)
+
+    def _scan(self):
+        folder = self.ed_dir.text().strip()
+        if not folder or not os.path.isdir(folder):
+            QMessageBox.warning(self, "目录无效", "请选择一个存在的目录。"); return
+        self.b_scan.setEnabled(False); self.b_save.setEnabled(False)
+        self.pbar.setRange(0, 0)
+        self._clear_grid()
+        self.worker = ClusterWorker(folder, self.state.cfg.device)
+        self.worker.sig_phase.connect(lambda s: self.lbl.setText("阶段：" + s))
+        self.worker.sig_prog.connect(self._on_prog)
+        self.worker.sig_done.connect(self._on_done)
+        self.worker.sig_err.connect(self._on_err)
+        self.worker.start()
+
+    def _on_prog(self, done, total, faces):
+        if total > 0:
+            if self.pbar.maximum() != total:
+                self.pbar.setRange(0, total)
+            self.pbar.setValue(done)
+            self.lbl.setText("扫描人脸：%d/%d 张图，已找到 %d 张脸" % (done, total, faces))
+
+    def _clear_grid(self):
+        while self.grid.count():
+            it = self.grid.takeAt(0)
+            w = it.widget()
+            if w:
+                w.deleteLater()
+        self.card_widgets = []
+
+    def _on_done(self, cards):
+        self.pbar.setRange(0, 1); self.pbar.setValue(1)
+        self.b_scan.setEnabled(True)
+        if not cards:
+            self.lbl.setText("没聚出人物组（可能照片太少或人脸太小）。"); return
+        self.lbl.setText("共 %d 组。给认识的填上姓名（“自己”请勾选），留空=忽略，然后点②保存。" % len(cards))
+        cols = 4
+        for i, card in enumerate(cards):
+            frame = QFrame(); frame.setFrameShape(QFrame.StyledPanel)
+            cv = QVBoxLayout(frame)
+            thumb = QLabel(); thumb.setPixmap(np_to_pix(card['rgb'], 120)); thumb.setAlignment(Qt.AlignCenter)
+            cv.addWidget(thumb)
+            cv.addWidget(QLabel("%d 张" % card['count'], alignment=Qt.AlignCenter))
+            name = QLineEdit(); name.setPlaceholderText("这是谁？")
+            cv.addWidget(name)
+            chk = QCheckBox("自己")
+            cv.addWidget(chk, alignment=Qt.AlignCenter)
+            self.grid.addWidget(frame, i // cols, i % cols)
+            self.card_widgets.append((card, name, chk))
+        self.b_save.setEnabled(True)
+
+    def _on_err(self, msg):
+        self.b_scan.setEnabled(True); self.pbar.setRange(0, 1); self.pbar.setValue(0)
+        self.lbl.setText("出错了。")
+        QMessageBox.critical(self, "扫描出错", msg[-1500:])
+
+    def _save(self):
+        if not self.worker or not self.worker.items:
+            return
+        items = self.worker.items
+        g = Gallery(self.state.gallery_root)
+        saved = 0
+        for card, name_edit, chk in self.card_widgets:
+            name = name_edit.text().strip()
+            if not name:
+                continue
+            idxs = card['idxs']
+            g.add_embeddings(name, [items[i].emb for i in idxs], is_self=chk.isChecked())
+            # 用了几张样本就存几张代表脸（不设上限）；同一张原图只解码一次
+            from ..decoder import open_image, to_bgr
+            last_path, last_rgb = None, None
+            for j in sorted(idxs, key=lambda k: items[k].path):
+                it = items[j]
+                if it.path != last_path:
+                    try:
+                        last_rgb = to_bgr(open_image(it.path))[:, :, ::-1]
+                    except Exception:
+                        last_rgb = None
+                    last_path = it.path
+                if last_rgb is not None:
+                    try:
+                        g.save_crop(name, C.crop_from(last_rgb, it.bbox), do_save=False)
+                    except Exception:
+                        pass
+            g.save()
+            saved += 1
+        QMessageBox.information(self, "已保存",
+                               "已把 %d 组写入人物库。之后整理时就会用它们识别这些人。" % saved)

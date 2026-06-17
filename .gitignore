@@ -1,0 +1,33 @@
+# ===== Python =====
+__pycache__/
+*.py[cod]
+*.egg-info/
+.eggs/
+.venv/
+venv/
+env/
+
+# ===== PyInstaller 打包产物（可再生，勿入库）=====
+build/
+dist/
+*.spec
+build_log.txt
+
+# ===== 模型 / 索引 / 运行期数据（用户私有，勿入库）=====
+*.db
+*.sqlite
+asr_models/
+models/
+*.onnx
+*.srt
+
+# ===== 应用数据目录（一般在 ~/.picsort，若有软链到仓库则忽略）=====
+.picsort/
+
+# ===== 操作系统 / 编辑器 =====
+.DS_Store
+Thumbs.db
+desktop.ini
+.idea/
+.vscode/
+*.swp

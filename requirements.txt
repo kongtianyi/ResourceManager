@@ -1,0 +1,20 @@
+# 资源管家 (ResourceHub) dependencies (Python 3.11, Windows)
+PySide6>=6.6
+numpy
+pillow
+pillow-heif
+opencv-python
+insightface
+onnxruntime-gpu ; platform_system == "Windows"
+open_clip_torch
+# torch: install the CUDA build separately for GPU, e.g.
+#   pip install torch --index-url https://download.pytorch.org/whl/cu124
+# and (for onnxruntime-gpu cuDNN on Windows):
+#   pip install nvidia-cudnn-cu12 nvidia-cublas-cu12 nvidia-cuda-runtime-cu12
+torch
+# 音频模块（ASR 转写 + 索引 + 搜索）
+faster-whisper
+# faster-whisper 走 CTranslate2，GPU 同样依赖上面的 cudnn/cublas；
+# 解码各种音视频格式需要系统可用的 ffmpeg（PyAV 通常已自带）。
+# 图片文字识别（OCR）：RapidOCR 复用 onnxruntime-gpu
+rapidocr-onnxruntime
