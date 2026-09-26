@@ -1,7 +1,8 @@
 # -*- coding: utf-8 -*-
 """任务编排：扫描→加载模型→分类整理；进度/暂停/取消/运行锁/增量。"""
 import os, time, shutil, collections
-from .models import (FileResult, CAT_PERSON, CAT_GROUP, ST_NEW, ST_DONE, ST_MOVED, ST_DUP, ST_FAIL, VIDEO_EXT)
+from .models import (FileResult, CAT_PERSON, CAT_GROUP, CAT_OTHER, CAT_KEY,
+                     ST_NEW, ST_DONE, ST_MOVED, ST_DUP, ST_FAIL, VIDEO_EXT)
 from .scanner import iter_files, count_files
 from .ledger import Ledger
 from .reporter import Reporter
@@ -60,6 +61,42 @@ class Runner:
         except Exception as ex:
             self.log.warn("归档原文件失败: %s (%s)" % (src, str(ex)[:100]))
 
+    @staticmethod
+    def _pid_alive(pid):
+        if pid <= 0:
+            return False
+        try:
+            import psutil                   # 可选依赖，装了就用
+            return psutil.pid_exists(pid)
+        except ImportError:
+            pass
+        if os.name == 'nt':
+            # 注意：Windows 上 os.kill(pid, 0) 会终止进程，绝不能用来探活
+            import ctypes
+            SYNCHRONIZE = 0x00100000
+            k32 = ctypes.windll.kernel32
+            h = k32.OpenProcess(SYNCHRONIZE, False, int(pid))
+            if h:
+                k32.CloseHandle(h)
+                return True
+            return k32.GetLastError() == 5   # ACCESS_DENIED = 进程存在但无权限
+        try:
+            os.kill(pid, 0)                  # POSIX：信号 0 仅探活
+            return True
+        except OSError:
+            return False
+
+    @classmethod
+    def _lock_stale(cls, lock):
+        """锁文件里的进程已不存在（或是本进程遗留）→ 视为陈旧锁。"""
+        try:
+            pid = int(open(lock, encoding='utf-8').read().split()[0])
+        except Exception:
+            return True                     # 内容损坏，按陈旧处理
+        if pid == os.getpid():
+            return True                     # 本进程遗留（UI 已保证同进程不并发）
+        return not cls._pid_alive(pid)
+
     def run(self):
         cfg = self.cfg
         out = cfg.output
@@ -68,8 +105,13 @@ class Runner:
         os.makedirs(out, exist_ok=True)
         lock = os.path.join(out, '.picsort.lock')
         if os.path.exists(lock):
-            self.log.error("检测到运行锁 %s —— 可能已有任务在运行；若确认没有，请删除该文件后重试。" % lock)
-            return {"error": "locked"}
+            if self._lock_stale(lock):
+                self.log.warn("检测到上次异常退出留下的运行锁，已自动清理。")
+                try: os.remove(lock)
+                except Exception: pass
+            else:
+                self.log.error("检测到运行锁 %s —— 已有任务正在运行该输出目录；请等它结束。" % lock)
+                return {"error": "locked"}
         with open(lock, 'w', encoding='utf-8') as f:
             f.write("%d %s" % (os.getpid(), time.ctime()))
 
@@ -150,8 +192,13 @@ class Runner:
                         img = open_image(src)
                         cat, person, year, sim, note = classifier.classify(
                             src, img, self.fe, self.gallery, self.se, cfg)
+                    # 分类开关：被关闭的分类统一落入「其他」
+                    key = CAT_KEY.get(cat)
+                    if key and key != 'other' and not (cfg.categories or {}).get(key, True):
+                        note = ("%s; " % note if note else "") + "分类「%s」已关闭→其他" % cat
+                        cat, person = CAT_OTHER, ""
                     dst = organizer.place(out, src, cat, person, year, cfg.year_split,
-                                          move=(cfg.copy_mode == 'move'), is_video=False)
+                                          move=(cfg.copy_mode == 'move'), is_video=is_video)
                     ledger.add(h, src, size, mtime, cat, person, year, dst, ST_NEW)
                     rep.row(FileResult(src, ST_NEW, cat, person, sim, year, dst, note))
                     if self._arch_base:

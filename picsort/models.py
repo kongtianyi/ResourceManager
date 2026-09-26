@@ -18,6 +18,11 @@ CAT_OTHER = "其他"
 YEAR_CATS = {CAT_SELF, CAT_GROUP, CAT_OTHERS, CAT_SCENERY, CAT_PERSON,
              CAT_CHAT, CAT_SCREENSHOT, CAT_MEME, CAT_OTHER}
 
+# 分类 ↔ RunConfig.categories 开关键 的映射（"other" 为兜底，不可关闭）
+CAT_KEY = {CAT_SELF: 'self', CAT_GROUP: 'group', CAT_PERSON: 'person',
+           CAT_OTHERS: 'others', CAT_SCENERY: 'scenery', CAT_CHAT: 'chat',
+           CAT_SCREENSHOT: 'screenshot', CAT_MEME: 'meme', CAT_OTHER: 'other'}
+
 # 归属状态
 ST_NEW = "新增"
 ST_DONE = "跳过-已处理"
@@ -79,6 +84,7 @@ class AudioConfig:
     write_srt: bool = True            # 生成带时间戳字幕
     beam_size: int = 5
     vad_filter: bool = True           # 用 VAD 去静音，转写更干净更快
+    diarize: bool = False             # 说话人分离（可选，需安装 pyannote.audio 并配置 HF_TOKEN）
 
 
 @dataclass
@@ -92,6 +98,15 @@ class OCRConfig:
     device: str = "auto"              # auto | cuda | cpu
     min_score: float = 0.5            # 低于该置信度的文本块丢弃
     write_txt: bool = False           # 是否额外导出每图识别文本
+
+
+@dataclass
+class DocsConfig:
+    """文档管理模块的运行配置。"""
+    inputs: List[str] = field(default_factory=list)
+    exclude_dirs: List[str] = field(default_factory=lambda: [
+        "_deprecated", "PicSort_Output", "_ASR转写", "_OCR文本"])
+    mode: str = "incremental"         # incremental | overwrite
 
 
 @dataclass

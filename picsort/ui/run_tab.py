@@ -103,7 +103,10 @@ class RunTab(QWidget):
 
     @staticmethod
     def _fmt(sec):
-        sec = int(sec); return "%02d:%02d" % (sec // 60, sec % 60)
+        sec = int(sec)
+        if sec >= 3600:
+            return "%d:%02d:%02d" % (sec // 3600, (sec % 3600) // 60, sec % 60)
+        return "%02d:%02d" % (sec // 60, sec % 60)
 
 
 def _short(p, n=48):

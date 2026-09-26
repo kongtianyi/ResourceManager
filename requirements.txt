@@ -16,5 +16,12 @@ torch
 faster-whisper
 # faster-whisper 走 CTranslate2，GPU 同样依赖上面的 cudnn/cublas；
 # 解码各种音视频格式需要系统可用的 ffmpeg（PyAV 通常已自带）。
-# 图片文字识别（OCR）：RapidOCR 复用 onnxruntime-gpu
-rapidocr-onnxruntime
+# 图片文字识别（OCR）：RapidOCR 复用 onnxruntime-gpu。
+# ⚠ 不要写进本列表直接装：它依赖 CPU 版 onnxruntime，会覆盖 onnxruntime-gpu 导致全项目丢 CUDA。
+# 应用首次使用 OCR 时会自动以 --no-deps 方式安装；手动装请用：
+#   pip install --no-deps rapidocr-onnxruntime && pip install pyclipper shapely six tqdm PyYAML
+pyclipper
+shapely
+six
+tqdm
+PyYAML

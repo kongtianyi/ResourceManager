@@ -141,8 +141,8 @@ class OCRTab(QWidget):
             el = max(1e-6, time.time() - self.start_ts)
             rate = done / el
             eta = (total - done) / rate if rate > 0 else 0
-            self.lbl_stat.setText("图片 %d/%d  速率 %.1f/s  预计剩余 %02d:%02d  当前：%s"
-                                  % (done, total, rate, int(eta) // 60, int(eta) % 60, _short(current)))
+            self.lbl_stat.setText("图片 %d/%d  速率 %.1f/s  预计剩余 %s  当前：%s"
+                                  % (done, total, rate, _fmt_eta(eta), _short(current)))
 
     def on_done(self, summary):
         self.b_start.setEnabled(True); self.b_stop.setEnabled(False)
@@ -171,3 +171,10 @@ class OCRTab(QWidget):
 
 def _short(p, n=44):
     return p if len(p) <= n else "…" + p[-n:]
+
+
+def _fmt_eta(sec):
+    sec = int(sec)
+    if sec >= 3600:
+        return "%d:%02d:%02d" % (sec // 3600, (sec % 3600) // 60, sec % 60)
+    return "%02d:%02d" % (sec // 60, sec % 60)

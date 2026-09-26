@@ -3,7 +3,12 @@
 import os
 from PySide6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QListWidget, QPushButton,
                                QLabel, QFileDialog, QLineEdit, QComboBox, QCheckBox,
-                               QDoubleSpinBox, QFormLayout, QGroupBox)
+                               QDoubleSpinBox, QFormLayout, QGroupBox, QGridLayout)
+
+# 可开关的分类（"other" 为兜底，不提供开关）
+_CAT_TOGGLES = [("self", "自己"), ("group", "合照"), ("person", "人物"),
+                ("others", "其他人"), ("scenery", "风景"), ("chat", "聊天记录"),
+                ("screenshot", "屏幕截图"), ("meme", "表情包")]
 
 
 class ConfigTab(QWidget):
@@ -68,6 +73,17 @@ class ConfigTab(QWidget):
         harch.addWidget(self.ed_arch, 1); harch.addWidget(b_arch)
         form.addRow("归档目录：", harch)
         root.addWidget(grule)
+
+        # 分类开关
+        gcat = QGroupBox("启用的分类（取消勾选的分类将归入「其他」）")
+        grid = QGridLayout(gcat)
+        self.cat_checks = {}
+        for i, (key, label) in enumerate(_CAT_TOGGLES):
+            chk = QCheckBox(label)
+            chk.stateChanged.connect(self._apply)
+            self.cat_checks[key] = chk
+            grid.addWidget(chk, i // 4, i % 4)
+        root.addWidget(gcat)
         root.addStretch(1)
 
     # ---------- 绑定 ----------
@@ -83,6 +99,10 @@ class ConfigTab(QWidget):
         self.spin_th.setValue(c.self_threshold)
         self.chk_archive.setChecked(bool(c.archive_originals))
         self.ed_arch.setText(c.archive_dir)
+        for key, chk in self.cat_checks.items():
+            chk.blockSignals(True)
+            chk.setChecked((c.categories or {}).get(key, True))
+            chk.blockSignals(False)
 
     def _apply(self, *a):
         c = self.cfg
@@ -96,6 +116,11 @@ class ConfigTab(QWidget):
         c.self_threshold = float(self.spin_th.value())
         c.archive_originals = self.chk_archive.isChecked()
         c.archive_dir = self.ed_arch.text().strip()
+        if not isinstance(c.categories, dict):
+            c.categories = {}
+        for key, chk in self.cat_checks.items():
+            c.categories[key] = chk.isChecked()
+        c.categories.setdefault('other', True)
 
     def add_input(self):
         d = QFileDialog.getExistingDirectory(self, "选择输入目录")

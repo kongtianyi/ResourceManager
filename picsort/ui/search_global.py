@@ -5,15 +5,19 @@
 选中图片行时右侧给出缩略图预览。双击/按钮可打开文件或所在文件夹。
 """
 import os
+import re
 import sys
+import html
 import subprocess
 from PySide6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QLineEdit, QPushButton,
                                QLabel, QTableWidget, QTableWidgetItem, QHeaderView,
                                QMessageBox, QAbstractItemView, QApplication, QComboBox,
-                               QSplitter)
-from PySide6.QtGui import QPixmap
+                               QSplitter, QStyledItemDelegate, QStyleOptionViewItem, QStyle,
+                               QCheckBox)
+from PySide6.QtGui import (QPixmap, QPainter, QPen, QColor, QTextDocument,
+                           QAbstractTextDocumentLayout)
 from PySide6.QtCore import Qt
-from ..resindex import ResourceIndex, KIND_IMAGE, KIND_AUDIO, KIND_VIDEO
+from ..resindex import ResourceIndex, KIND_IMAGE, KIND_AUDIO, KIND_VIDEO, KIND_DOC
 
 
 def _fmt_time(sec):
@@ -22,7 +26,57 @@ def _fmt_time(sec):
     return ("%d:%02d:%02d" % (h, m, s)) if h else ("%02d:%02d" % (m, s))
 
 
-_KIND_LABEL = {KIND_AUDIO: "🎧 音频", KIND_VIDEO: "🎬 视频", KIND_IMAGE: "🖼 图片"}
+_KIND_LABEL = {KIND_AUDIO: "🎧 音频", KIND_VIDEO: "🎬 视频", KIND_IMAGE: "🖼 图片",
+               KIND_DOC: "📄 文档"}
+
+
+def _mark_html(text, terms):
+    """把命中的关键词用高亮 span 包起来；无命中返回 None。"""
+    if not text or not terms:
+        return None
+    pat = "|".join(re.escape(t) for t in sorted(set(terms), key=len, reverse=True) if t)
+    if not pat:
+        return None
+    rx = re.compile(pat, re.IGNORECASE)
+    out, last, hit = [], 0, False
+    for m in rx.finditer(text):
+        hit = True
+        out.append(html.escape(text[last:m.start()]))
+        out.append('<span style="background:#ffe08a;color:#000;">%s</span>'
+                   % html.escape(m.group(0)))
+        last = m.end()
+    if not hit:
+        return None
+    out.append(html.escape(text[last:]))
+    return "".join(out)
+
+
+class HighlightDelegate(QStyledItemDelegate):
+    """在表格单元格内高亮搜索关键词。"""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.terms = []
+
+    def paint(self, painter, option, index):
+        marked = _mark_html(str(index.data() or ""), self.terms)
+        if marked is None:
+            return super().paint(painter, option, index)
+        opt = QStyleOptionViewItem(option)
+        self.initStyleOption(opt, index)
+        opt.text = ""
+        style = opt.widget.style() if opt.widget else QApplication.style()
+        style.drawControl(QStyle.CE_ItemViewItem, opt, painter, opt.widget)
+        doc = QTextDocument()
+        doc.setDefaultFont(opt.font)
+        doc.setHtml(marked)
+        rect = style.subElementRect(QStyle.SE_ItemViewItemText, opt, opt.widget)
+        painter.save()
+        painter.translate(rect.topLeft())
+        painter.setClipRect(rect.translated(-rect.topLeft()))
+        ctx = QAbstractTextDocumentLayout.PaintContext()
+        doc.documentLayout().draw(painter, ctx)
+        painter.restore()
 
 
 class GlobalSearchTab(QWidget):
@@ -43,11 +97,20 @@ class GlobalSearchTab(QWidget):
         self.cmb_kind.addItem("全部", None)
         self.cmb_kind.addItem("仅音频/视频", [KIND_AUDIO, KIND_VIDEO])
         self.cmb_kind.addItem("仅图片", [KIND_IMAGE])
+        self.cmb_kind.addItem("仅文档", [KIND_DOC])
         self.cmb_kind.currentIndexChanged.connect(lambda _=0: self.search())
+        self.cmb_limit = QComboBox()
+        for n in (100, 400, 1000):
+            self.cmb_limit.addItem("上限 %d" % n, n)
+        self.cmb_limit.setCurrentIndex(1)
+        self.chk_group = QCheckBox("按文件聚合")
+        self.chk_group.stateChanged.connect(lambda _=0: self.search())
         self.b_search = QPushButton("🔍 搜索"); self.b_search.clicked.connect(self.search)
         self.b_refresh = QPushButton("刷新索引"); self.b_refresh.clicked.connect(self.refresh_index)
+        self.b_manage = QPushButton("索引管理"); self.b_manage.clicked.connect(self._manage_index)
         top.addWidget(self.ed, 1); top.addWidget(self.cmb_kind)
-        top.addWidget(self.b_search); top.addWidget(self.b_refresh)
+        top.addWidget(self.cmb_limit); top.addWidget(self.chk_group)
+        top.addWidget(self.b_search); top.addWidget(self.b_refresh); top.addWidget(self.b_manage)
         v.addLayout(top)
 
         self.lbl = QLabel(""); self.lbl.setWordWrap(True); v.addWidget(self.lbl)
@@ -66,12 +129,16 @@ class GlobalSearchTab(QWidget):
         self.table.setColumnWidth(0, 200)
         self.table.doubleClicked.connect(lambda _=None: self._open_file())
         self.table.currentCellChanged.connect(lambda *a: self._on_select())
+        self.hl = HighlightDelegate(self.table)
+        self.table.setItemDelegateForColumn(0, self.hl)
+        self.table.setItemDelegateForColumn(3, self.hl)
         split.addWidget(self.table)
 
         self.preview = QLabel("选中一行查看预览")
         self.preview.setAlignment(Qt.AlignCenter)
         self.preview.setMinimumWidth(260)
-        self.preview.setStyleSheet("color:#888;border:1px solid #ddd;background:#fafafa;")
+        self.preview.setWordWrap(True)
+        self.preview.setStyleSheet("color:#555;border:1px solid #ddd;background:#fafafa;padding:6px;")
         split.addWidget(self.preview)
         split.setStretchFactor(0, 3); split.setStretchFactor(1, 1)
         v.addWidget(split, 1)
@@ -80,7 +147,10 @@ class GlobalSearchTab(QWidget):
         b_open = QPushButton("打开文件"); b_open.clicked.connect(self._open_file)
         b_folder = QPushButton("打开所在文件夹"); b_folder.clicked.connect(self._open_folder)
         b_copy = QPushButton("复制路径"); b_copy.clicked.connect(self._copy_path)
-        bar.addWidget(b_open); bar.addWidget(b_folder); bar.addWidget(b_copy); bar.addStretch(1)
+        b_ts = QPushButton("复制时间戳"); b_ts.clicked.connect(self._copy_ts)
+        b_play = QPushButton("▶ 跳转播放"); b_play.clicked.connect(self._play_at)
+        bar.addWidget(b_open); bar.addWidget(b_folder); bar.addWidget(b_copy)
+        bar.addWidget(b_ts); bar.addWidget(b_play); bar.addStretch(1)
         v.addLayout(bar)
 
         self.refresh_index()
@@ -115,9 +185,22 @@ class GlobalSearchTab(QWidget):
             return
         kinds = self.cmb_kind.currentData()
         try:
-            self.rows = idx.search(q, kinds=kinds, limit=400)
+            self.rows = idx.search(q, kinds=kinds, limit=self.cmb_limit.currentData() or 400)
         except Exception as e:
             QMessageBox.critical(self, "搜索出错", str(e)); return
+        if self.chk_group.isChecked():                   # 按文件聚合：每文件一行
+            grouped, order = {}, []
+            for r in self.rows:
+                p = r['path']
+                if p not in grouped:
+                    grouped[p] = dict(r); grouped[p]['_hits'] = 0; order.append(p)
+                grouped[p]['_hits'] += 1
+            for p in order:
+                g = grouped[p]
+                if g['_hits'] > 1:
+                    g['text'] = "共 %d 处命中 · %s" % (g['_hits'], (g.get('text') or ''))
+            self.rows = [grouped[p] for p in order]
+        self.hl.terms = [t for t in q.split() if t]      # 高亮关键词
         self.table.setRowCount(0)
         for r in self.rows:
             row = self.table.rowCount(); self.table.insertRow(row)
@@ -131,9 +214,15 @@ class GlobalSearchTab(QWidget):
 
     @staticmethod
     def _locator(r):
+        if r.get('name_hit'):
+            return "文件名"
         if r.get('kind') == KIND_IMAGE:
             if r.get('x') is not None:
                 return "区域(%d,%d)" % (int(r['x']), int(r['y']))
+            return "—"
+        if r.get('kind') == KIND_DOC:
+            return ("第 %d 页" % int(r['t_start'])) if r.get('t_start') else "—"
+        if r.get('t_start') is None:
             return "—"
         return "%s–%s" % (_fmt_time(r.get('t_start')), _fmt_time(r.get('t_end')))
 
@@ -149,11 +238,32 @@ class GlobalSearchTab(QWidget):
         if r.get('kind') == KIND_IMAGE and os.path.exists(r['path']):
             pix = QPixmap(r['path'])
             if not pix.isNull():
-                self.preview.setPixmap(pix.scaled(self.preview.width(), self.preview.height(),
-                                                  Qt.KeepAspectRatio, Qt.SmoothTransformation))
+                scaled = pix.scaled(self.preview.width(), self.preview.height(),
+                                    Qt.KeepAspectRatio, Qt.SmoothTransformation)
+                if r.get('x') is not None and pix.width() > 0 and pix.height() > 0:
+                    # 在预览图上框出 OCR 命中区域
+                    sx = scaled.width() / pix.width()
+                    sy = scaled.height() / pix.height()
+                    p = QPainter(scaled)
+                    p.setPen(QPen(QColor(230, 57, 70), 2))
+                    p.drawRect(int(r['x'] * sx), int(r['y'] * sy),
+                               max(3, int((r.get('w') or 0) * sx)),
+                               max(3, int((r.get('h') or 0) * sy)))
+                    p.end()
+                self.preview.setPixmap(scaled)
                 return
-        self.preview.setText("%s\n\n%s" % (_KIND_LABEL.get(r.get('kind'), ''), os.path.basename(r['path'])))
+        lines = ["%s　%s" % (_KIND_LABEL.get(r.get('kind'), ''), os.path.basename(r['path']))]
+        if r.get('kind') == KIND_DOC:
+            if r.get('t_start'):
+                lines.append("第 %d 页" % int(r['t_start']))
+        elif r.get('t_start') is not None:
+            lines.append("时间 %s – %s" % (_fmt_time(r.get('t_start')), _fmt_time(r.get('t_end'))))
+        txt = (r.get('text') or '').strip()
+        if txt:
+            lines.append("")
+            lines.append(txt if len(txt) <= 600 else txt[:600] + "…")
         self.preview.setPixmap(QPixmap())
+        self.preview.setText("\n".join(lines))
 
     def _open_file(self):
         r = self._sel()
@@ -180,6 +290,92 @@ class GlobalSearchTab(QWidget):
         if r:
             QApplication.clipboard().setText(r['path'])
             self.lbl.setText("已复制路径：" + r['path'])
+
+    def _copy_ts(self):
+        r = self._sel()
+        if not r:
+            return
+        if r.get('t_start') is None or r.get('kind') not in (KIND_AUDIO, KIND_VIDEO):
+            self.lbl.setText("该行不是音视频命中，没有时间戳。"); return
+        ts = _fmt_time(r['t_start'])
+        QApplication.clipboard().setText(ts)
+        self.lbl.setText("已复制时间戳 %s（在播放器里跳转到该时刻即可听到命中内容）。" % ts)
+
+    # ---------- 跳转播放 ----------
+    @staticmethod
+    def _find_player():
+        """探测本机播放器：优先 VLC（支持 --start-time），其次 PotPlayer。"""
+        import shutil as _sh
+        p = _sh.which('vlc') or _sh.which('vlc.exe')
+        if p:
+            return p
+        cands = [r'C:\Program Files\VideoLAN\VLC\vlc.exe',
+                 r'C:\Program Files (x86)\VideoLAN\VLC\vlc.exe',
+                 os.path.expandvars(r'%LOCALAPPDATA%\Programs\VideoLAN\VLC\vlc.exe'),
+                 r'C:\Program Files\DAUM\PotPlayer\PotPlayerMini64.exe',
+                 r'C:\Program Files (x86)\DAUM\PotPlayer\PotPlayerMini.exe']
+        for c in cands:
+            if os.path.exists(c):
+                return c
+        return None
+
+    def _play_at(self):
+        r = self._sel()
+        if not r:
+            return
+        if r.get('t_start') is None or r.get('kind') not in (KIND_AUDIO, KIND_VIDEO):
+            self._open_file(); return                     # 非音视频命中：普通打开
+        if not os.path.exists(r['path']):
+            QMessageBox.warning(self, "文件不存在", r['path']); return
+        t = int(float(r['t_start']))
+        player = self._find_player()
+        if not player:
+            QMessageBox.information(
+                self, "未找到播放器",
+                "没有检测到 VLC/PotPlayer。已复制时间戳 %s，可手动打开文件后跳转。" % _fmt_time(t))
+            QApplication.clipboard().setText(_fmt_time(t))
+            self._open_file(); return
+        name = os.path.basename(player).lower()
+        try:
+            if 'vlc' in name:
+                subprocess.Popen([player, '--start-time=%d' % t, r['path']])
+            elif 'potplayer' in name:
+                hh = "%d:%02d:%02d" % (t // 3600, (t % 3600) // 60, t % 60)
+                subprocess.Popen([player, r['path'], '/seek=%s' % hh])
+            else:
+                subprocess.Popen([player, r['path']])
+            self.lbl.setText("已用 %s 打开并跳转到 %s。" % (os.path.basename(player), _fmt_time(t)))
+        except Exception as e:
+            QMessageBox.warning(self, "启动播放器失败", str(e))
+
+    # ---------- 索引管理 ----------
+    def _manage_index(self):
+        idx = self._ensure_index()
+        if not idx:
+            QMessageBox.information(self, "无索引", "还没有索引数据。"); return
+        QApplication.setOverrideCursor(Qt.WaitCursor)
+        try:
+            missing = idx.missing_paths()
+            failed = idx.failed_paths()
+        finally:
+            QApplication.restoreOverrideCursor()
+        box = QMessageBox(self)
+        box.setWindowTitle("索引管理")
+        box.setText("失效路径（源文件已不存在）：%d 个\n失败/无内容记录：%d 个"
+                    % (len(missing), len(failed)))
+        b_purge = box.addButton("清理失效路径", QMessageBox.ActionRole) if missing else None
+        b_retry = box.addButton("清除失败记录(下次重试)", QMessageBox.ActionRole) if failed else None
+        box.addButton("关闭", QMessageBox.RejectRole)
+        box.exec()
+        clicked = box.clickedButton()
+        if b_purge and clicked is b_purge:
+            n = idx.purge_paths(missing)
+            self.refresh_index()
+            self.lbl.setText("已清理 %d 条失效索引。" % n)
+        elif b_retry and clicked is b_retry:
+            n = idx.reset_failed()
+            self.refresh_index()
+            self.lbl.setText("已清除 %d 条失败记录，下次运行 OCR/转写会重新处理。" % n)
 
     @staticmethod
     def _os_open(path):

@@ -5,7 +5,7 @@ import os, datetime
 from PIL import Image
 from .models import (CAT_SELF, CAT_GROUP, CAT_PERSON, CAT_OTHERS, CAT_SCENERY,
                      CAT_CHAT, CAT_SCREENSHOT, CAT_MEME, CAT_OTHER)
-from .classifier import year_from_name
+from .classifier import year_from_name, YEAR_MAX
 
 
 def _frames_cv2(path, fracs=(0.1, 0.5, 0.9)):
@@ -74,7 +74,7 @@ def video_year(path):
             v = meta.get(k)
             if v and str(v)[:4].isdigit():
                 y = int(str(v)[:4])
-                if 1995 <= y <= 2026:
+                if 1995 <= y <= YEAR_MAX:
                     return str(y)
     except Exception:
         pass
@@ -85,7 +85,7 @@ def video_year(path):
     # 3) 修改时间
     try:
         y = datetime.datetime.fromtimestamp(os.path.getmtime(path)).year
-        if 1995 <= y <= 2026:
+        if 1995 <= y <= YEAR_MAX:
             return str(y)
     except Exception:
         pass
@@ -115,11 +115,10 @@ def classify_video(path, face_engine, gallery, scene_engine, cfg):
             max_n = len(embs); max_names = names
 
     if max_n >= 2:
-        if max_n == 2:
-            uniq = sorted(set(max_names))
-            if len(uniq) == 2:
-                pair = "&".join(uniq)
-                return CAT_GROUP, pair, year, 0.0, "video:pair=%s" % pair
+        uniq = sorted(set(max_names))
+        if len(max_names) == max_n and 2 <= len(uniq) <= 4:
+            pair = "&".join(uniq)
+            return CAT_GROUP, pair, year, 0.0, "video:pair=%s" % pair
         return CAT_GROUP, "", year, 0.0, "video:faces>=2"
     if max_n == 1:
         if best_name and best_score >= gallery.threshold_of(best_name, cfg.self_threshold):

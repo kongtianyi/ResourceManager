@@ -34,6 +34,7 @@ class SceneEngine:
         self._m = m.to(self._dev).eval()
         self._pre = pre
         tok = open_clip.get_tokenizer('ViT-B-32')
+        self._tok = tok
         with torch.no_grad():
             tf = self._m.encode_text(tok(PROMPTS).to(self._dev))
             self._tf = tf / tf.norm(dim=-1, keepdim=True)
@@ -42,6 +43,35 @@ class SceneEngine:
 
     def available(self) -> bool:
         return self._m is not None
+
+    # ---------- 语义找图用的向量接口 ----------
+    def embed_image(self, pil_img):
+        """图像 -> L2 归一化 CLIP 向量 (np.float32[512])。未加载/失败返回 None。"""
+        if self._m is None:
+            return None
+        torch = self._torch
+        try:
+            with torch.no_grad():
+                x = self._pre(pil_img.convert('RGB')).unsqueeze(0).to(self._dev)
+                f = self._m.encode_image(x)
+                f = f / f.norm(dim=-1, keepdim=True)
+            return f.squeeze(0).float().cpu().numpy()
+        except Exception:
+            return None
+
+    def embed_text(self, text):
+        """查询文本 -> L2 归一化 CLIP 向量。中文查询建议同时给英文描述效果更好。"""
+        if self._m is None or not (text or "").strip():
+            return None
+        torch = self._torch
+        try:
+            with torch.no_grad():
+                t = self._tok([text]).to(self._dev)
+                f = self._m.encode_text(t)
+                f = f / f.norm(dim=-1, keepdim=True)
+            return f.squeeze(0).float().cpu().numpy()
+        except Exception:
+            return None
 
     def label(self, pil_img) -> str:
         if self._m is None:

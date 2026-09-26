@@ -22,6 +22,7 @@ import unicodedata
 KIND_AUDIO = "audio"
 KIND_VIDEO = "video"
 KIND_IMAGE = "image"
+KIND_DOC = "doc"
 
 _WS = re.compile(r"\s+")
 
@@ -212,9 +213,10 @@ class ResourceIndex:
         self.conn.commit()
 
     # ---------- 搜索 ----------
-    def search(self, query, kinds=None, limit=300):
+    def search(self, query, kinds=None, limit=300, include_names=True):
         """返回 unit 级命中：dict(path,name,kind,t_start,t_end,x,y,w,h,text,score)。
-        kinds: 可选，限定资产类型，如 ['image'] 或 ['audio','video']。"""
+        kinds: 可选，限定资产类型，如 ['image'] 或 ['audio','video']。
+        include_names: 同时按文件名匹配（命中行 name_hit=True，排在最前）。"""
         query = (query or "").strip()
         if not query:
             return []
@@ -228,7 +230,27 @@ class ResourceIndex:
             results = self._search_fts(terms, kinds, limit)
         if results is None:
             results = self._search_like(terms, kinds, limit)
+        if include_names:
+            results = self._search_names(terms, kinds) + results
         return results
+
+    def _search_names(self, terms, kinds, limit=100):
+        """按文件名匹配（归一化后包含全部词）。"""
+        kc, kargs = self._kind_clause(kinds)
+        cur = self.conn.execute(
+            "SELECT a.path AS path, a.name AS name, a.kind AS kind FROM assets a "
+            "WHERE a.status='done'" + kc, kargs)
+        out = []
+        for r in cur:
+            nn = normalize_text(r["name"])
+            if all(t in nn for t in terms):
+                out.append({"path": r["path"], "name": r["name"], "kind": r["kind"],
+                            "t_start": None, "t_end": None, "x": None, "y": None,
+                            "w": None, "h": None, "text": "（文件名命中）",
+                            "score": 0.0, "name_hit": True})
+                if len(out) >= limit:
+                    break
+        return out
 
     @staticmethod
     def _kind_clause(kinds):
@@ -268,6 +290,34 @@ class ResourceIndex:
             " ORDER BY a.name, u.t_start, u.y LIMIT ?", args)
         return [dict(r) for r in cur.fetchall()]
 
+    # ---------- 维护 ----------
+    def missing_paths(self):
+        """索引里源文件已不存在的路径列表。"""
+        return [r["path"] for r in self.conn.execute("SELECT path FROM assets")
+                if not os.path.exists(r["path"])]
+
+    def purge_paths(self, paths):
+        """删除给定路径的资产及其文本单元，返回删除数。"""
+        n = 0
+        for p in paths:
+            if self.get_asset(p) is not None:
+                self._delete_path(p); n += 1
+        self.conn.commit()
+        return n
+
+    def failed_paths(self):
+        """状态非 done 的资产（识别失败/无内容），供重试前清除。"""
+        return [(r["path"], r["status"], r["transcript"]) for r in self.conn.execute(
+            "SELECT path, status, transcript FROM assets WHERE status!='done'")]
+
+    def reset_failed(self):
+        """清除失败/空记录，下次运行会重新处理这些文件。返回清除数。"""
+        ps = [p for p, _s, _n in self.failed_paths()]
+        for p in ps:
+            self._delete_path(p)
+        self.conn.commit()
+        return len(ps)
+
     # ---------- 统计 ----------
     def stats(self):
         c = self.conn.execute
@@ -277,6 +327,7 @@ class ResourceIndex:
             "assets": n("SELECT COUNT(*) FROM assets WHERE status='done'"),
             "audio": n("SELECT COUNT(*) FROM assets WHERE status='done' AND kind IN('audio','video')"),
             "image": n("SELECT COUNT(*) FROM assets WHERE status='done' AND kind='image'"),
+            "doc": n("SELECT COUNT(*) FROM assets WHERE status='done' AND kind='doc'"),
             "units": n("SELECT COUNT(*) FROM units"),
             "duration": float(n("SELECT COALESCE(SUM(duration),0) FROM assets WHERE status='done'")),
             "fails": n("SELECT COUNT(*) FROM assets WHERE status!='done'"),

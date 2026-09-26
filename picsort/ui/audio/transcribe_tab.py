@@ -57,6 +57,10 @@ class TranscribeTab(QWidget):
         form.addRow("", self.chk_video)
         self.chk_vad = QCheckBox("VAD 去静音(更快更干净)")
         form.addRow("", self.chk_vad)
+        self.chk_diar = QCheckBox("说话人分离(转写文本带 [S1]/[S2] 标签)")
+        self.chk_diar.setToolTip("需要 pip install pyannote.audio，且设置 HF_TOKEN "
+                                 "环境变量并在 HuggingFace 同意模型条款。不可用时自动跳过。")
+        form.addRow("", self.chk_diar)
 
         row_out = QHBoxLayout()
         self.ed_out = QLineEdit(); self.ed_out.setPlaceholderText("留空=转写文件放到各目录下的 _ASR转写 子文件夹")
@@ -122,6 +126,7 @@ class TranscribeTab(QWidget):
         self._set_combo_data(self.cmb_mode, c.mode)
         self.chk_video.setChecked(c.include_videos)
         self.chk_vad.setChecked(c.vad_filter)
+        self.chk_diar.setChecked(getattr(c, 'diarize', False))
         self.chk_txt.setChecked(c.write_txt)
         self.chk_srt.setChecked(c.write_srt)
         self.ed_out.setText(c.output)
@@ -141,6 +146,7 @@ class TranscribeTab(QWidget):
         c.mode = self.cmb_mode.currentData()
         c.include_videos = self.chk_video.isChecked()
         c.vad_filter = self.chk_vad.isChecked()
+        c.diarize = self.chk_diar.isChecked()
         c.write_txt = self.chk_txt.isChecked()
         c.write_srt = self.chk_srt.isChecked()
         c.output = self.ed_out.text().strip()
@@ -180,8 +186,8 @@ class TranscribeTab(QWidget):
             rate = done / el
             eta = (total - done) / rate if rate > 0 else 0
             pct = int(sub * 100)
-            self.lbl_stat.setText("文件 %d/%d  当前 %d%%  预计剩余 %02d:%02d  正在：%s"
-                                  % (done, total, pct, int(eta) // 60, int(eta) % 60, _short(current)))
+            self.lbl_stat.setText("文件 %d/%d  当前 %d%%  预计剩余 %s  正在：%s"
+                                  % (done, total, pct, _fmt_eta(eta), _short(current)))
 
     def on_done(self, summary):
         self.b_start.setEnabled(True); self.b_stop.setEnabled(False)
@@ -194,13 +200,13 @@ class TranscribeTab(QWidget):
         self.log.appendPlainText(
             "──────── 汇总 ────────\n"
             "本次：新转 %d  跳过 %d  移动复用 %d  空 %d  失败 %d\n"
-            "索引累计：%d 个文件 / %d 段 / 约 %.0f 分钟语音（搜索引擎：%s）"
+            "索引累计：%d 个音视频 / %d 个文本单元 / 约 %.0f 分钟语音（搜索引擎：%s）"
             % (c.get('done', 0), c.get('skip', 0), c.get('moved', 0), c.get('empty', 0),
-               c.get('fail', 0), s.get('files', 0), s.get('segments', 0),
+               c.get('fail', 0), s.get('audio', 0), s.get('units', 0),
                s.get('duration', 0) / 60.0, "FTS5" if s.get('fts') else "LIKE"))
         QMessageBox.information(self, "转写完成",
-                               "新转写 %d 个，索引累计 %d 个文件。\n现在可到「关键字搜索」按内容查找音频。"
-                               % (c.get('done', 0), s.get('files', 0)))
+                               "新转写 %d 个，索引累计 %d 个音视频文件。\n现在可到「全局搜索」按内容查找音频。"
+                               % (c.get('done', 0), s.get('audio', 0)))
 
     def on_err(self, msg):
         self.b_start.setEnabled(True); self.b_stop.setEnabled(False)
@@ -211,3 +217,10 @@ class TranscribeTab(QWidget):
 
 def _short(p, n=44):
     return p if len(p) <= n else "…" + p[-n:]
+
+
+def _fmt_eta(sec):
+    sec = int(sec)
+    if sec >= 3600:
+        return "%d:%02d:%02d" % (sec // 3600, (sec % 3600) // 60, sec % 60)
+    return "%02d:%02d" % (sec // 60, sec % 60)

@@ -72,6 +72,19 @@ def _write_outputs(cfg, src_path, segments):
     return written
 
 
+def _try_diarizer(cfg, logger):
+    """按配置尝试加载说话人分离；失败只警告一次并禁用，不影响转写。"""
+    if not getattr(cfg, 'diarize', False):
+        return None
+    from .diarize import load_diarizer, DiarizeUnavailable
+    try:
+        return load_diarizer(logger)
+    except DiarizeUnavailable as e:
+        if logger:
+            logger.warn("说话人分离不可用，本次转写不带说话人标签：%s" % e)
+        return None
+
+
 def run(cfg: AudioConfig, index, engine, logger=None, progress=None, should_stop=None):
     """执行转写。
     progress(done_files, total_files, current_name, sub_frac) — sub_frac 为当前文件内进度(0~1)。
@@ -90,6 +103,8 @@ def run(cfg: AudioConfig, index, engine, logger=None, progress=None, should_stop
     counts = {'done': 0, 'skip': 0, 'moved': 0, 'fail': 0, 'empty': 0, 'segments': 0}
     if total == 0:
         return {'total': 0, 'counts': counts, 'stats': index.stats()}
+
+    diarizer = _try_diarizer(cfg, logger)
 
     for i, (path, kind) in enumerate(files):
         if should_stop and should_stop():
@@ -140,6 +155,16 @@ def run(cfg: AudioConfig, index, engine, logger=None, progress=None, should_stop
             index.mark_status(path, name, size, mtime, h, kind, 'fail', str(e)[:300])
             _log('error', "转写失败：%s —— %s" % (name, e))
             continue
+
+        if diarizer is not None and segments:
+            try:
+                from .diarize import diarize_file, assign_speakers
+                turns = diarize_file(diarizer, path)
+                segments = assign_speakers(segments, turns)
+                n_spk = len({t[2] for t in turns})
+                _log('info', "说话人分离：%s 共 %d 人。" % (name, n_spk))
+            except Exception as e:
+                _log('warn', "说话人分离失败（该文件不带标签）：%s" % str(e)[:120])
 
         if not segments:
             counts['empty'] += 1

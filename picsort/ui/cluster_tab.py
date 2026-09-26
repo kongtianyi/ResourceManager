@@ -160,9 +160,9 @@ class ClusterTab(QWidget):
             if not name:
                 continue
             idxs = card['idxs']
-            g.add_embeddings(name, [items[i].emb for i in idxs], is_self=chk.isChecked())
-            # 用了几张样本就存几张代表脸（不设上限）；同一张原图只解码一次
+            # 向量与代表脸缩略图一一绑定加入（之后删缩略图会同步删向量）；同一张原图只解码一次
             from ..decoder import open_image, to_bgr
+            first = True
             last_path, last_rgb = None, None
             for j in sorted(idxs, key=lambda k: items[k].path):
                 it = items[j]
@@ -172,11 +172,16 @@ class ClusterTab(QWidget):
                     except Exception:
                         last_rgb = None
                     last_path = it.path
+                crop = None
                 if last_rgb is not None:
                     try:
-                        g.save_crop(name, C.crop_from(last_rgb, it.bbox), do_save=False)
+                        crop = C.crop_from(last_rgb, it.bbox)
                     except Exception:
-                        pass
+                        crop = None
+                g.add_face(name, it.emb, rgb=crop,
+                           is_self=(chk.isChecked() and first), do_save=False,
+                           src_path=it.path)
+                first = False
             g.save()
             saved += 1
         QMessageBox.information(self, "已保存",
