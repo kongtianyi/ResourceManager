@@ -9,11 +9,12 @@ from PySide6.QtWidgets import (QWidget, QHBoxLayout, QVBoxLayout, QListWidget, Q
                                QGridLayout, QDoubleSpinBox, QFormLayout, QApplication,
                                QScrollArea, QFrame, QSizePolicy)
 from PySide6.QtGui import QImage, QPixmap, QIcon
-from PySide6.QtCore import Qt, QSize
+from PySide6.QtCore import Qt, QSize, QThread, Signal
 from ..gallery import Gallery
 from ..face_engine import FaceEngine
 from ..decoder import open_image
 from .widgets import page_layout, primary, danger, FlowLayout, clear_layout, EmptyState, open_path, reveal_path
+from .viewer import ImageViewer
 
 
 def np_to_pixmap(arr):
@@ -90,6 +91,11 @@ class GalleryTab(QWidget):
         b_cal = QPushButton("🎯 阈值校准"); b_cal.setToolTip("用现有样本做留一验证，自动建议每人的识别阈值")
         b_cal.clicked.connect(self.calibrate)
         self.header.add_action(b_cal)
+        self.b_recover = QPushButton("🔗 找回原图")
+        self.b_recover.setToolTip("旧版本录入的样例没有记录原图路径。\n"
+                                  "在照片目录里重新比对，把样例和原始照片对应起来。")
+        self.b_recover.clicked.connect(self.recover_sources)
+        self.header.add_action(self.b_recover)
         b_new = primary(QPushButton("＋ 新建人物")); b_new.clicked.connect(self.new_person)
         self.header.add_action(b_new)
 
@@ -198,7 +204,9 @@ class GalleryTab(QWidget):
         self._set_detail_enabled(True)
         p = self.gallery.persons[name]
         import html as _html
-        self.lbl_count.setText("%d 个人脸样本" % self.gallery.sample_count(name))
+        miss = self._missing_count([name])
+        self.lbl_count.setText("%d 个人脸样本%s" % (self.gallery.sample_count(name),
+                                                   (" · %d 张未记录原图" % miss) if miss else ""))
         self.lbl_name.setText('%s%s&nbsp;&nbsp;<span style="font-size:13px;font-weight:400;color:#8a90a0;">%s</span>'
                               % (_html.escape(name), "&nbsp;·&nbsp;本人" if p.is_self else "",
                                  self.lbl_count.text()))
@@ -212,31 +220,68 @@ class GalleryTab(QWidget):
             return
         for i, (fn, path) in enumerate(samples):
             card = QFrame(); card.setObjectName("thumbCard"); card.setFixedWidth(176)
-            cv = QVBoxLayout(card); cv.setContentsMargins(6, 6, 6, 6); cv.setSpacing(6)
+            cv = QVBoxLayout(card); cv.setContentsMargins(6, 6, 6, 6); cv.setSpacing(4)
             btn = QPushButton(); btn.setObjectName("thumbBtn"); btn.setFixedSize(162, 162)
             pix = QPixmap(path)
             if not pix.isNull():
                 btn.setIcon(QIcon(pix)); btn.setIconSize(QSize(150, 150))
             src = self.gallery.source_of(name, fn)
-            btn.setToolTip("点击放大查看" + (("\n来源：" + src) if src else ""))
-            btn.clicked.connect(lambda _=False, p=path: ImagePreviewDialog(p, self).exec())
+            has_src = bool(src) and os.path.exists(src)
+            btn.setToolTip(("点击查看原图\n" + src) if has_src else
+                           ("记录的原图已不存在：\n" + src + "\n点击查看样例") if src else
+                           "点击查看样例（未记录原图，可用右上角「找回原图」）")
+            btn.clicked.connect(lambda _=False, n=name, f=fn, p=path: self._view(n, f, p))
             cv.addWidget(btn)
-            brow = QHBoxLayout()
-            b_src = QPushButton("原图")
-            b_src.setToolTip(("打开原始照片：\n" + src) if src else
-                             "该样例是旧版本添加的，没有原图记录")
-            if not src:
-                b_src.setEnabled(False)
-            b_src.clicked.connect(lambda _=False, n=name, f=fn: self._open_source(n, f))
-            brow.addWidget(b_src)
-            x = danger(QPushButton("删除")); x.clicked.connect(lambda _=False, n=name, f=fn: self._del_sample(n, f))
-            brow.addWidget(x)
+            cap = QLabel(os.path.basename(src) if has_src else ("原图已移动" if src else "未记录原图"))
+            cap.setObjectName("thumbCaption" if has_src else "thumbCaptionWarn")
+            cap.setAlignment(Qt.AlignCenter)
+            cap.setToolTip(src or "")
+            cap.setMaximumWidth(162)
+            cv.addWidget(cap)
+            brow = QHBoxLayout(); brow.setSpacing(4)
+            b_open = QPushButton("打开"); b_open.setObjectName("mini")
+            b_open.setToolTip("用系统图片查看器打开原图")
+            b_open.clicked.connect(lambda _=False, sp=src: open_path(sp))
+            b_loc = QPushButton("位置"); b_loc.setObjectName("mini")
+            b_loc.setToolTip("在资源管理器中定位原图")
+            b_loc.clicked.connect(lambda _=False, sp=src: reveal_path(sp))
+            for b in (b_open, b_loc):
+                b.setEnabled(has_src)
+            x = danger(QPushButton("删除")); x.setObjectName("mini")
+            x.setToolTip("从人物库删除这张样例（同时删除对应的人脸特征）")
+            x.clicked.connect(lambda _=False, n=name, f=fn: self._del_sample(n, f))
+            brow.addWidget(b_open); brow.addWidget(b_loc); brow.addWidget(x)
             cv.addLayout(brow)
             self.pgrid.addWidget(card)
 
     def _del_sample(self, name, fn):
         self.gallery.remove_sample(name, fn)
         self._on_select()
+
+    def _view(self, name, fn, sample_path):
+        """内置查看器：有原图看原图，否则看样例裁剪并说明。"""
+        src = self.gallery.source_of(name, fn)
+        if src and os.path.exists(src):
+            ImageViewer(src, self, title="%s · 原图" % name).exec()
+        else:
+            note = ("记录的原图已不存在（可能被移动），这里显示的是样例裁剪：" + src) if src else \
+                   "这张样例没有记录原图，这里显示的是样例裁剪。可用右上角「🔗 找回原图」自动查找。"
+            ImageViewer(sample_path, self, title="%s · 样例" % name, note=note,
+                        actions_enabled=False).exec()
+
+    def _missing_count(self, names):
+        from ..source_recover import pending_samples
+        return len(pending_samples(self.gallery, names))
+
+    def recover_sources(self):
+        # 默认查原始照片所在的输入目录（输出目录只是整理后的副本）
+        cands = [d for d in (self.state.cfg.inputs or []) if os.path.isdir(d)]
+        default = cands[0] if cands else (self.state.cfg.output or "")
+        dlg = RecoverDialog(self.gallery, self._current_name(), default,
+                            self.state.cfg.device, self)
+        dlg.exec()
+        if dlg.found:
+            self._refresh(); self._on_select()
 
     def _open_source(self, name, fn):
         """用系统看图器打开该样例脸来自的原始照片。"""
@@ -361,3 +406,148 @@ class GalleryTab(QWidget):
                     skipped += 1
         self._refresh(); self._on_select()
         QMessageBox.information(self, "完成", "已加入 %d 张样例，跳过 %d 张。" % (added, skipped))
+
+
+class RecoverWorker(QThread):
+    sig_prog = Signal(int, int, int, int)
+    sig_log = Signal(str)
+    sig_done = Signal(object)
+    sig_err = Signal(str)
+
+    def __init__(self, gallery, names, dirs, device):
+        super().__init__()
+        self.gallery, self.names, self.dirs, self.device = gallery, names, dirs, device
+        self._stop = False
+
+    def stop(self):
+        self._stop = True
+
+    def run(self):
+        import traceback
+        from ..source_recover import recover_sources
+        w = self
+
+        class _L:
+            def info(self, m): w.sig_log.emit(m)
+            warn = error = info
+        try:
+            self.sig_log.emit("加载人脸模型…")
+            fe = FaceEngine(self.device, logger=_L()); fe.load()
+            st = recover_sources(self.gallery, self.names, self.dirs, fe,
+                                 progress=lambda d, t, f, l: self.sig_prog.emit(d, t, f, l),
+                                 should_stop=lambda: self._stop, logger=_L())
+            self.sig_done.emit(st)
+        except Exception:
+            self.sig_err.emit(traceback.format_exc())
+
+
+class RecoverDialog(QDialog):
+    """找回原图：选目录与范围 → 后台比对 → 写回人物库来源记录。"""
+
+    def __init__(self, gallery, current, default_dir, device, parent=None):
+        super().__init__(parent)
+        from PySide6.QtWidgets import (QLineEdit, QRadioButton, QProgressBar, QPlainTextEdit)
+        from ..source_recover import pending_samples
+        self.gallery, self.current, self.device = gallery, current, device
+        self.worker = None
+        self.found = 0
+        self.setWindowTitle("找回原图")
+        self.resize(620, 460)
+        v = QVBoxLayout(self); v.setContentsMargins(18, 16, 18, 16); v.setSpacing(10)
+        tip = QLabel("旧版本录入的样例没有记录来自哪张照片。这里会在你指定的照片目录里重新检测人脸，"
+                     "按「裁剪位置与像素完全一致」比对，所以只会对上当年裁出这张样例的那张照片，"
+                     "不会把同一个人的其他照片误认成原图。整张复制进来的样例按文件内容比对。")
+        tip.setWordWrap(True); tip.setObjectName("hint")
+        v.addWidget(tip)
+
+        row = QHBoxLayout(); row.setSpacing(8)
+        row.addWidget(QLabel("照片目录"))
+        self.ed_dir = QLineEdit(default_dir)
+        self.ed_dir.setPlaceholderText("当年做聚类标注 / 添加样例时用的照片所在目录")
+        row.addWidget(self.ed_dir, 1)
+        b_br = QPushButton("浏览…"); b_br.setAutoDefault(False)
+        b_br.clicked.connect(self._browse); row.addWidget(b_br)
+        v.addLayout(row)
+
+        allnames = list(gallery.persons.keys())
+        n_all = len(pending_samples(gallery, allnames))
+        n_cur = len(pending_samples(gallery, [current])) if current else 0
+        r2 = QHBoxLayout()
+        self.rb_cur = QRadioButton("当前人物「%s」（%d 张未记录）" % (current or "—", n_cur))
+        self.rb_all = QRadioButton("全部人物（%d 张未记录）" % n_all)
+        self.rb_cur.setEnabled(bool(current) and n_cur > 0)
+        (self.rb_cur if (current and n_cur) else self.rb_all).setChecked(True)
+        r2.addWidget(self.rb_cur); r2.addWidget(self.rb_all); r2.addStretch(1)
+        v.addLayout(r2)
+
+        self.pbar = QProgressBar(); self.pbar.setTextVisible(False); self.pbar.setFixedHeight(8)
+        v.addWidget(self.pbar)
+        self.lbl = QLabel("先比对整理台账里归到该人物的照片，再扫目录其余照片；全部找到即提前结束。")
+        self.lbl.setObjectName("hint"); self.lbl.setWordWrap(True)
+        v.addWidget(self.lbl)
+        self.log = QPlainTextEdit(); self.log.setReadOnly(True); self.log.setObjectName("log")
+        v.addWidget(self.log, 1)
+
+        bar = QHBoxLayout()
+        bar.addStretch(1)
+        self.b_start = primary(QPushButton("开始找回")); self.b_start.clicked.connect(self._start)
+        self.b_start.setEnabled(n_all > 0)
+        self.b_stop = QPushButton("停止"); self.b_stop.setEnabled(False); self.b_stop.clicked.connect(self._stop)
+        b_close = QPushButton("关闭"); b_close.clicked.connect(self.reject)
+        for b in (self.b_stop, b_close):
+            b.setAutoDefault(False)
+        self.b_start.setDefault(True)
+        bar.addWidget(self.b_start); bar.addWidget(self.b_stop); bar.addWidget(b_close)
+        v.addLayout(bar)
+        if n_all == 0:
+            self.lbl.setText("所有样例都已有原图记录，无需找回。")
+
+    def _browse(self):
+        d = QFileDialog.getExistingDirectory(self, "选择照片目录", self.ed_dir.text())
+        if d:
+            self.ed_dir.setText(d)
+
+    def _start(self):
+        d = self.ed_dir.text().strip()
+        if not d or not os.path.isdir(d):
+            QMessageBox.warning(self, "目录无效", "请选择一个存在的照片目录。"); return
+        names = [self.current] if self.rb_cur.isChecked() else list(self.gallery.persons.keys())
+        self.log.clear(); self.pbar.setRange(0, 0)
+        self.b_start.setEnabled(False); self.b_stop.setEnabled(True)
+        self.worker = RecoverWorker(self.gallery, names, [d], self.device)
+        self.worker.sig_log.connect(self.log.appendPlainText)
+        self.worker.sig_prog.connect(self._on_prog)
+        self.worker.sig_done.connect(self._on_done)
+        self.worker.sig_err.connect(self._on_err)
+        self.worker.start()
+
+    def _stop(self):
+        if self.worker:
+            self.worker.stop(); self.lbl.setText("正在停止…")
+
+    def _on_prog(self, done, total, found, left):
+        if total:
+            self.pbar.setRange(0, total); self.pbar.setValue(done)
+        self.lbl.setText("已比对 %d / %d 张照片 · 找回 %d 张 · 还差 %d 张" % (done, total, found, left))
+
+    def _on_done(self, st):
+        self.b_start.setEnabled(True); self.b_stop.setEnabled(False)
+        self.pbar.setRange(0, 1); self.pbar.setValue(1)
+        self.found = st.get("found", 0)
+        left = st.get("left", st.get("pending", 0) - self.found)
+        msg = "找回 %d 张样例的原图" % self.found
+        if left:
+            msg += "；还有 %d 张没找到——可能当年的照片不在这个目录，换个目录再试。" % left
+        if st.get("stopped"):
+            msg += "（已手动停止，找到的部分已保存）"
+        self.lbl.setText(msg + "。")
+
+    def _on_err(self, msg):
+        self.b_start.setEnabled(True); self.b_stop.setEnabled(False)
+        self.pbar.setRange(0, 1); self.pbar.setValue(0)
+        QMessageBox.critical(self, "出错", msg[-1500:])
+
+    def reject(self):
+        if self.worker is not None and self.worker.isRunning():
+            self.worker.stop(); self.worker.wait(5000)
+        super().reject()

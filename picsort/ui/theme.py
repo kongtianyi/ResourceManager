@@ -92,6 +92,9 @@ QFrame#thumbCard {{
 QFrame#thumbCard:hover {{ border-color: #b9c6e6; }}
 QFrame#thumbCard[checked="true"] {{ border: 2px solid {ACCENT}; background: {ACCENT_SOFT}; }}
 QLabel#thumbCaption {{ color: {TEXT_SUB}; font-size: 11px; }}
+QLabel#thumbCaptionWarn {{ color: #b7791f; font-size: 11px; }}
+QPushButton#mini {{ padding: 3px 4px; min-height: 16px; font-size: 12px; }}
+QLabel#viewerCanvas {{ background: #1f2430; border-radius: 8px; color: #c9cdd8; }}
 QLabel#statNum {{ font-size: 24px; font-weight: 700; }}
 QLineEdit#searchBox {{ padding: 7px 12px; font-size: 14px; border-radius: 8px; }}
 QPushButton#thumbBtn {{ border: none; background: #f4f6fa; border-radius: 6px; padding: 0; }}
