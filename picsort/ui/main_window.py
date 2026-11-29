@@ -144,7 +144,7 @@ class MainWindow(QMainWindow):
             ("✅", "抽查纠错", self.tab_review),
         ])
         self._add_group("建立索引", [
-            ("🔤", "图片文字", self.tab_ocr),
+            ("🔤", "画面文字", self.tab_ocr),
             ("🎧", "音频转写", self.tab_transcribe),
             ("📄", "文档抽取", self.tab_docs),
         ])

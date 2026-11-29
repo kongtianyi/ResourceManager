@@ -4,7 +4,7 @@ import traceback
 from PySide6.QtCore import QThread, Signal
 
 from .asr import ASREngine, ASRUnavailable
-from ..resindex import ResourceIndex
+from ..resindex import ResourceIndex, SRC_ASR
 from . import runner as R
 
 
@@ -38,7 +38,7 @@ class TranscribeWorker(QThread):
         log = self._logger()
         store = None
         try:
-            store = ResourceIndex(self.db_path, logger=log)
+            store = ResourceIndex(self.db_path, logger=log, source=SRC_ASR)
             self.sig_phase.emit("加载 ASR 模型…")
             engine = ASREngine(model=self.cfg.model, device=self.cfg.device,
                                compute_type=self.cfg.compute_type,

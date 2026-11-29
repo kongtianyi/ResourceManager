@@ -182,11 +182,11 @@ class TranscribeTab(QWidget):
             "本次：新转 %d  跳过 %d  移动复用 %d  空 %d  失败 %d\n"
             "索引累计：%d 个音视频 / %d 个文本单元 / 约 %.0f 分钟语音（搜索引擎：%s）"
             % (c.get('done', 0), c.get('skip', 0), c.get('moved', 0), c.get('empty', 0),
-               c.get('fail', 0), s.get('audio', 0), s.get('units', 0),
+               c.get('fail', 0), s.get('asr', 0), s.get('units', 0),
                s.get('duration', 0) / 60.0, "FTS5" if s.get('fts') else "LIKE"))
         QMessageBox.information(self, "转写完成",
                                "新转写 %d 个，索引累计 %d 个音视频文件。\n现在可到「全局搜索」按内容查找音频。"
-                               % (c.get('done', 0), s.get('audio', 0)))
+                               % (c.get('done', 0), s.get('asr', 0)))
 
     def on_err(self, msg):
         self.b_start.setEnabled(True); self.b_stop.setEnabled(False)

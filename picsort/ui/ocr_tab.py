@@ -20,8 +20,9 @@ class OCRTab(QWidget):
 
     def _build(self):
         root, self.header = page_layout(
-            self, "图片文字识别",
-            "用 RapidOCR 识别图片中的文字写入统一索引；无文字的图片自动跳过。完成后到「全局搜索」按文字找图。")
+            self, "图片与视频文字识别",
+            "用 RapidOCR 识别图片和视频画面里的文字（字幕、PPT、录屏、截图）写入统一索引；"
+            "视频命中带时间戳，可直接跳转播放。")
         left = QWidget(); lv = QVBoxLayout(left); lv.setContentsMargins(0, 0, 0, 0); lv.setSpacing(12)
         self.box = DirListBox("扫描目录")
         self.lst = self.box.lst
@@ -41,7 +42,23 @@ class OCRTab(QWidget):
         self.cmb_mode.addItem("全量重识别(忽略历史)", "overwrite")
         form.addRow("运行模式", self.cmb_mode)
         gv.addLayout(form)
-        self.chk_txt = QCheckBox("额外导出每张图的识别文本(.txt)")
+        lv.addWidget(gb)
+
+        gvid, vv = card("视频画面", "按间隔抽帧识别；画面没变化时不重复识别，连续出现的同一段文字合并为一个时间段")
+        self.chk_video = QCheckBox("同时识别视频画面中的文字（mp4 / mov / mkv 等）")
+        vv.addWidget(self.chk_video)
+        vrow = QHBoxLayout(); vrow.setSpacing(8)
+        vrow.addSpacing(24); vrow.addWidget(QLabel("抽帧间隔"))
+        self.spin_iv = QDoubleSpinBox(); self.spin_iv.setRange(0.5, 30.0); self.spin_iv.setSingleStep(0.5)
+        self.spin_iv.setSuffix(" 秒"); self.spin_iv.setValue(2.0)
+        self.spin_iv.setToolTip("越小越不容易漏掉一闪而过的字幕，但越慢。字幕 / PPT 用 1~2 秒即可。")
+        vrow.addWidget(self.spin_iv); vrow.addStretch(1)
+        vv.addLayout(vrow)
+        self.chk_video.toggled.connect(self.spin_iv.setEnabled)
+        lv.addWidget(gvid)
+
+        gout, gv = card("导出")
+        self.chk_txt = QCheckBox("额外导出识别文本(.txt，视频带时间戳)")
         gv.addWidget(self.chk_txt)
         row_out = QHBoxLayout()
         self.ed_out = QLineEdit(); self.ed_out.setPlaceholderText("导出目录，留空 = 各目录下 _OCR文本")
@@ -49,7 +66,7 @@ class OCRTab(QWidget):
         row_out.addSpacing(24); row_out.addWidget(self.ed_out, 1); row_out.addWidget(b_out)
         gv.addLayout(row_out)
         self.chk_txt.toggled.connect(self.ed_out.setEnabled); self.chk_txt.toggled.connect(b_out.setEnabled)
-        lv.addWidget(gb); lv.addStretch(1)
+        lv.addWidget(gout); lv.addStretch(1)
 
         self.task = TaskPanel("▶ 开始识别并建索引")
         self.b_start, self.b_stop = self.task.b_start, self.task.b_stop
@@ -82,6 +99,9 @@ class OCRTab(QWidget):
         self.chk_txt.setChecked(c.write_txt)
         self.ed_out.setText(c.output)
         self.ed_out.setEnabled(c.write_txt); self.b_out.setEnabled(c.write_txt)
+        self.chk_video.setChecked(bool(getattr(c, "include_videos", False)))
+        self.spin_iv.setValue(float(getattr(c, "video_interval", 2.0) or 2.0))
+        self.spin_iv.setEnabled(self.chk_video.isChecked())
 
     def _collect_cfg(self):
         c = self.state.ocr_cfg
@@ -91,6 +111,8 @@ class OCRTab(QWidget):
         c.min_score = float(self.spin.value())
         c.write_txt = self.chk_txt.isChecked()
         c.output = self.ed_out.text().strip()
+        c.include_videos = self.chk_video.isChecked()
+        c.video_interval = float(self.spin_iv.value())
         self.state.save_ocr_cfg()
         return c
 
@@ -99,7 +121,8 @@ class OCRTab(QWidget):
         if not cfg.inputs:
             QMessageBox.warning(self, "缺少目录", "请先添加至少一个要扫描的目录。"); return
         if cfg.mode == "overwrite" and QMessageBox.question(
-                self, "全量重识别", "全量模式会重新识别全部图片，1.2 万张会比较久。继续？") != QMessageBox.Yes:
+                self, "全量重识别", "全量模式会重新识别全部图片%s，会比较久。继续？"
+                % ("和视频" if cfg.include_videos else "")) != QMessageBox.Yes:
             return
         self.log.clear(); self.pbar.setRange(0, 0)
         self.b_start.setEnabled(False); self.b_stop.setEnabled(True)
@@ -124,8 +147,11 @@ class OCRTab(QWidget):
             el = max(1e-6, time.time() - self.start_ts)
             rate = done / el
             eta = (total - done) / rate if rate > 0 else 0
-            self.lbl_stat.setText("图片 %d/%d  速率 %.1f/s  预计剩余 %s  当前：%s"
-                                  % (done, total, rate, _fmt_eta(eta), _short(current)))
+            cur = _short(current)
+            if 0.0 < sub < 1.0:                          # 视频：显示当前文件内进度
+                cur += "（%d%%）" % int(sub * 100)
+            self.lbl_stat.setText("%d / %d　·　%.1f 个/秒　·　剩余 %s\n%s"
+                                  % (done, total, rate, _fmt_eta(eta), cur))
 
     def on_done(self, summary):
         self.b_start.setEnabled(True); self.b_stop.setEnabled(False)
@@ -137,13 +163,14 @@ class OCRTab(QWidget):
         self.lbl_phase.setText("完成")
         self.log.appendPlainText(
             "──────── 汇总 ────────\n"
-            "本次：新识别 %d  跳过 %d  移动复用 %d  无文字 %d  失败 %d\n"
-            "索引累计：%d 个资产（图片 %d / 音视频 %d）/ %d 个文本单元"
-            % (c.get('done', 0), c.get('skip', 0), c.get('moved', 0), c.get('empty', 0),
-               c.get('fail', 0), s.get('assets', 0), s.get('image', 0), s.get('audio', 0),
-               s.get('units', 0)))
+            "本次：新识别 %d（其中视频 %d）  跳过 %d  移动复用 %d  无文字 %d  失败 %d\n"
+            "索引累计：%d 个文件（图片 %d / 视频画面 %d / 音视频语音 %d）/ %d 个文本片段"
+            % (c.get('done', 0), c.get('video', 0), c.get('skip', 0), c.get('moved', 0),
+               c.get('empty', 0), c.get('fail', 0), s.get('assets', 0), s.get('image', 0),
+               s.get('video_ocr', 0), s.get('asr', 0), s.get('units', 0)))
         QMessageBox.information(self, "识别完成",
-                               "新识别 %d 张。到「全局搜索」即可按文字内容找到图片。" % c.get('done', 0))
+                               "新识别 %d 个（其中视频 %d）。到「全局搜索」即可按文字内容查找。"
+                               % (c.get('done', 0), c.get('video', 0)))
 
     def on_err(self, msg):
         self.b_start.setEnabled(True); self.b_stop.setEnabled(False)

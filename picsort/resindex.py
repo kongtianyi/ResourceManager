@@ -10,6 +10,9 @@
    另存归一化文本 `ntext` 供匹配（全角/半角、大小写、字符变体统一），原文 `text` 供展示。
 
 搜索：trigram FTS5（>=3 字符词，快）；含 <3 字符词（如中文两字词）走 ntext 上的 LIKE。
+
+来源（source）：同一个文件可以有多份文本，按来源各存一行资产、各自增量——
+视频既有语音转写（asr）又有画面文字（ocr）时互不覆盖。唯一键是 (path, source)。
 """
 import os
 import re
@@ -23,6 +26,16 @@ KIND_AUDIO = "audio"
 KIND_VIDEO = "video"
 KIND_IMAGE = "image"
 KIND_DOC = "doc"
+
+# 文本来源
+SRC_ASR = "asr"      # 语音转写（音频 / 视频音轨）
+SRC_OCR = "ocr"      # 画面文字（图片 / 视频帧）
+SRC_DOC = "doc"      # 文档抽取
+_DEFAULT_SRC = {KIND_AUDIO: SRC_ASR, KIND_VIDEO: SRC_ASR, KIND_IMAGE: SRC_OCR, KIND_DOC: SRC_DOC}
+
+
+def default_source(kind):
+    return _DEFAULT_SRC.get(kind, "")
 
 _WS = re.compile(r"\s+")
 
@@ -58,10 +71,11 @@ class Unit:
         return cls(text, x=float(x), y=float(y), w=float(w), h=float(h), score=score)
 
 
-SCHEMA = """
-CREATE TABLE IF NOT EXISTS assets(
+_ASSETS_DDL = """
+CREATE TABLE IF NOT EXISTS {name}(
     id          INTEGER PRIMARY KEY,
-    path        TEXT UNIQUE,
+    path        TEXT,
+    source      TEXT NOT NULL DEFAULT '',
     name        TEXT,
     kind        TEXT,
     size        INTEGER,
@@ -74,8 +88,16 @@ CREATE TABLE IF NOT EXISTS assets(
     status      TEXT,
     n_units     INTEGER,
     transcript  TEXT,
-    updated_at  TEXT
+    updated_at  TEXT,
+    UNIQUE(path, source)
 );
+"""
+
+_ASSET_COLS = ("id, path, source, name, kind, size, mtime, hash, duration, width, height, "
+               "language, status, n_units, transcript, updated_at")
+
+SCHEMA = _ASSETS_DDL.format(name="assets") + """
+CREATE INDEX IF NOT EXISTS idx_assets_path ON assets(path);
 CREATE INDEX IF NOT EXISTS idx_assets_hash ON assets(hash);
 CREATE INDEX IF NOT EXISTS idx_assets_kind ON assets(kind);
 CREATE TABLE IF NOT EXISTS units(
@@ -97,9 +119,13 @@ CREATE INDEX IF NOT EXISTS idx_units_asset ON units(asset_id);
 
 
 class ResourceIndex:
-    def __init__(self, db_path, logger=None):
+    """source：写入方（各流水线）传自己的来源，增量判断与覆盖只作用于该来源；
+    只读方（搜索）可不传，此时按路径查任意来源。"""
+
+    def __init__(self, db_path, logger=None, source=None):
         self.db_path = db_path
         self.log = logger
+        self.source = source
         os.makedirs(os.path.dirname(os.path.abspath(db_path)), exist_ok=True)
         self.conn = sqlite3.connect(db_path)
         self.conn.row_factory = sqlite3.Row
@@ -107,17 +133,41 @@ class ResourceIndex:
         self._init_db()
 
     def _init_db(self):
+        self._migrate_source()
         self.conn.executescript(SCHEMA)
         self.fts = self._try_init_fts()
         self.conn.commit()
 
+    def _migrate_source(self):
+        """旧库（path 唯一、无 source 列）→ 新结构；保留 id，units 关联不变。"""
+        cols = [r[1] for r in self.conn.execute("PRAGMA table_info(assets)")]
+        if not cols or "source" in cols:
+            return
+        old = [c for c in _ASSET_COLS.split(", ") if c != "source" and c in cols]
+        self.conn.executescript(_ASSETS_DDL.format(name="assets_v2"))
+        self.conn.execute(
+            "INSERT INTO assets_v2(%s, source) SELECT %s, CASE kind "
+            "WHEN 'image' THEN 'ocr' WHEN 'doc' THEN 'doc' "
+            "WHEN 'audio' THEN 'asr' WHEN 'video' THEN 'asr' ELSE '' END FROM assets"
+            % (", ".join(old), ", ".join(old)))
+        self.conn.execute("DROP TABLE assets")
+        self.conn.execute("ALTER TABLE assets_v2 RENAME TO assets")
+        self.conn.commit()
+        if self.log:
+            self.log.info("统一索引已升级：支持同一文件按来源（语音/画面/文档）分别保存。")
+
     def _try_init_fts(self):
+        existed = self.conn.execute(
+            "SELECT 1 FROM sqlite_master WHERE name='unit_fts'").fetchone() is not None
         for tok in ("tokenize='trigram'", None):
             try:
                 sql = ("CREATE VIRTUAL TABLE IF NOT EXISTS unit_fts USING fts5("
                        "ntext, content='units', content_rowid='id'"
                        + ((", " + tok) if tok else "") + ")")
                 self.conn.execute(sql)
+                if not existed and self.conn.execute("SELECT 1 FROM units LIMIT 1").fetchone():
+                    # 新建的全文索引不含已有文本（例如老库无 FTS），整表补建一次
+                    self.conn.execute("INSERT INTO unit_fts(unit_fts) VALUES('rebuild')")
                 return True
             except sqlite3.OperationalError:
                 continue
@@ -131,13 +181,22 @@ class ResourceIndex:
         except Exception:
             pass
 
+    # ---------- 来源作用域 ----------
+    def _src_clause(self, source=None):
+        src = source if source is not None else self.source
+        return ("", []) if src is None else (" AND source=?", [src])
+
     # ---------- 增量 ----------
-    def get_asset(self, path):
-        return self.conn.execute("SELECT * FROM assets WHERE path=?", (path,)).fetchone()
+    def get_asset(self, path, source=None):
+        sc, sa = self._src_clause(source)
+        return self.conn.execute("SELECT * FROM assets WHERE path=?" + sc + " LIMIT 1",
+                                 [path] + sa).fetchone()
 
     def find_by_hash(self, h):
+        sc, sa = self._src_clause()
         return self.conn.execute(
-            "SELECT * FROM assets WHERE hash=? AND status='done' LIMIT 1", (h,)).fetchone()
+            "SELECT * FROM assets WHERE hash=? AND status='done'" + sc + " LIMIT 1",
+            [h] + sa).fetchone()
 
     def needs_process(self, path, size, mtime, overwrite=False):
         if overwrite:
@@ -153,7 +212,7 @@ class ResourceIndex:
         if not src or src["path"] == path:
             return False
         now = time.strftime("%Y-%m-%d %H:%M:%S")
-        self._delete_path(path)
+        self._delete_path(path, src["source"])
         self.conn.execute(
             "UPDATE assets SET path=?, name=?, size=?, mtime=?, updated_at=? WHERE id=?",
             (path, name, size, mtime, now, src["id"]))
@@ -161,11 +220,14 @@ class ResourceIndex:
         return True
 
     # ---------- 写入 ----------
-    def _delete_path(self, path):
-        row = self.get_asset(path)
-        if not row:
-            return
-        aid = row["id"]
+    def _delete_path(self, path, source=None):
+        """删除该路径在当前来源下的资产；未限定来源时删除全部来源。"""
+        sc, sa = self._src_clause(source)
+        for r in self.conn.execute("SELECT id FROM assets WHERE path=?" + sc,
+                                   [path] + sa).fetchall():
+            self._delete_id(r["id"])
+
+    def _delete_id(self, aid):
         if self.fts:
             seg_ids = [r["id"] for r in self.conn.execute(
                 "SELECT id FROM units WHERE asset_id=?", (aid,))]
@@ -175,16 +237,20 @@ class ResourceIndex:
         self.conn.execute("DELETE FROM units WHERE asset_id=?", (aid,))
         self.conn.execute("DELETE FROM assets WHERE id=?", (aid,))
 
+    def _write_source(self, kind):
+        return self.source if self.source is not None else default_source(kind)
+
     def upsert_asset(self, path, name, size, mtime, h, kind, units,
                      duration=0.0, width=0, height=0, language="",
                      status="done", transcript=""):
-        self._delete_path(path)
+        src = self._write_source(kind)
+        self._delete_path(path, src)
         now = time.strftime("%Y-%m-%d %H:%M:%S")
         cur = self.conn.execute(
-            "INSERT INTO assets(path,name,kind,size,mtime,hash,duration,width,height,"
+            "INSERT INTO assets(path,source,name,kind,size,mtime,hash,duration,width,height,"
             "language,status,n_units,transcript,updated_at) "
-            "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-            (path, name, kind, size, mtime, h, duration, width, height,
+            "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            (path, src, name, kind, size, mtime, h, duration, width, height,
              language, status, len(units), transcript, now))
         aid = cur.lastrowid
         rows = [(aid, i, u.t_start, u.t_end, u.x, u.y, u.w, u.h,
@@ -203,13 +269,14 @@ class ResourceIndex:
         return aid
 
     def mark_status(self, path, name, size, mtime, h, kind, status, note=""):
-        self._delete_path(path)
+        src = self._write_source(kind)
+        self._delete_path(path, src)
         now = time.strftime("%Y-%m-%d %H:%M:%S")
         self.conn.execute(
-            "INSERT INTO assets(path,name,kind,size,mtime,hash,duration,width,height,"
+            "INSERT INTO assets(path,source,name,kind,size,mtime,hash,duration,width,height,"
             "language,status,n_units,transcript,updated_at) "
-            "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-            (path, name, kind, size, mtime, h, 0.0, 0, 0, "", status, 0, note, now))
+            "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            (path, src, name, kind, size, mtime, h, 0.0, 0, 0, "", status, 0, note, now))
         self.conn.commit()
 
     # ---------- 搜索 ----------
@@ -238,8 +305,8 @@ class ResourceIndex:
         """按文件名匹配（归一化后包含全部词）。"""
         kc, kargs = self._kind_clause(kinds)
         cur = self.conn.execute(
-            "SELECT a.path AS path, a.name AS name, a.kind AS kind FROM assets a "
-            "WHERE a.status='done'" + kc, kargs)
+            "SELECT a.path AS path, MIN(a.name) AS name, MIN(a.kind) AS kind FROM assets a "
+            "WHERE a.status='done'" + kc + " GROUP BY a.path", kargs)
         out = []
         for r in cur:
             nn = normalize_text(r["name"])
@@ -247,7 +314,7 @@ class ResourceIndex:
                 out.append({"path": r["path"], "name": r["name"], "kind": r["kind"],
                             "t_start": None, "t_end": None, "x": None, "y": None,
                             "w": None, "h": None, "text": "（文件名命中）",
-                            "score": 0.0, "name_hit": True})
+                            "score": 0.0, "source": "", "name_hit": True})
                 if len(out) >= limit:
                     break
         return out
@@ -262,7 +329,7 @@ class ResourceIndex:
     _COLS = ("a.path AS path, a.name AS name, a.kind AS kind, "
              "u.t_start AS t_start, u.t_end AS t_end, "
              "u.x AS x, u.y AS y, u.w AS w, u.h AS h, "
-             "u.text AS text, u.score AS score")
+             "u.text AS text, u.score AS score, a.source AS source")
 
     def _search_fts(self, terms, kinds, limit):
         try:
@@ -293,7 +360,7 @@ class ResourceIndex:
     # ---------- 维护 ----------
     def missing_paths(self):
         """索引里源文件已不存在的路径列表。"""
-        return [r["path"] for r in self.conn.execute("SELECT path FROM assets")
+        return [r["path"] for r in self.conn.execute("SELECT DISTINCT path FROM assets")
                 if not os.path.exists(r["path"])]
 
     def purge_paths(self, paths):
@@ -312,11 +379,11 @@ class ResourceIndex:
 
     def reset_failed(self):
         """清除失败/空记录，下次运行会重新处理这些文件。返回清除数。"""
-        ps = [p for p, _s, _n in self.failed_paths()]
-        for p in ps:
-            self._delete_path(p)
+        ids = [r["id"] for r in self.conn.execute("SELECT id FROM assets WHERE status!='done'")]
+        for i in ids:                      # 按行删：同一文件另一来源的成功记录保留
+            self._delete_id(i)
         self.conn.commit()
-        return len(ps)
+        return len(ids)
 
     # ---------- 统计 ----------
     def stats(self):
@@ -324,12 +391,17 @@ class ResourceIndex:
         def n(sql, *a):
             return c(sql, a).fetchone()[0]
         return {
-            "assets": n("SELECT COUNT(*) FROM assets WHERE status='done'"),
-            "audio": n("SELECT COUNT(*) FROM assets WHERE status='done' AND kind IN('audio','video')"),
+            "assets": n("SELECT COUNT(DISTINCT path) FROM assets WHERE status='done'"),
+            "audio": n("SELECT COUNT(DISTINCT path) FROM assets WHERE status='done' "
+                       "AND kind IN('audio','video')"),
+            "asr": n("SELECT COUNT(*) FROM assets WHERE status='done' AND source='asr'"),
+            "video_ocr": n("SELECT COUNT(*) FROM assets WHERE status='done' "
+                           "AND kind='video' AND source='ocr'"),
             "image": n("SELECT COUNT(*) FROM assets WHERE status='done' AND kind='image'"),
             "doc": n("SELECT COUNT(*) FROM assets WHERE status='done' AND kind='doc'"),
             "units": n("SELECT COUNT(*) FROM units"),
-            "duration": float(n("SELECT COALESCE(SUM(duration),0) FROM assets WHERE status='done'")),
+            "duration": float(n("SELECT COALESCE(SUM(duration),0) FROM assets "
+                                "WHERE status='done' AND source='asr'")),
             "fails": n("SELECT COUNT(*) FROM assets WHERE status!='done'"),
             "fts": self.fts,
         }

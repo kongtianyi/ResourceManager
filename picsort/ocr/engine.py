@@ -244,9 +244,13 @@ class OCREngine:
 
     def recognize(self, path):
         """识别一张图。返回 (boxes:list[TextBox], (width,height))。"""
+        bgr = to_bgr(open_image(path), maxside=2048)   # OCR 需要更高分辨率以读清小字
+        return self.recognize_array(bgr)
+
+    def recognize_array(self, bgr):
+        """识别一帧 BGR ndarray（视频帧用）。返回 (boxes, (width,height))。"""
         if self._ocr is None:
             self.load()
-        bgr = to_bgr(open_image(path), maxside=2048)   # OCR 需要更高分辨率以读清小字
         h, w = bgr.shape[:2]
         result, _ = self._ocr(bgr)
         boxes = []

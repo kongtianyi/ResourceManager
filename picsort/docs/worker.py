@@ -3,7 +3,7 @@
 import traceback
 from PySide6.QtCore import QThread, Signal
 
-from ..resindex import ResourceIndex
+from ..resindex import ResourceIndex, SRC_DOC
 from . import runner as R
 
 
@@ -36,7 +36,7 @@ class DocsWorker(QThread):
         log = self._logger()
         index = None
         try:
-            index = ResourceIndex(self.db_path, logger=log)
+            index = ResourceIndex(self.db_path, logger=log, source=SRC_DOC)
             self.sig_phase.emit("抽取文本并建索引…")
             summary = R.run(self.cfg, index, logger=log,
                             progress=lambda d, t, c, s: self.sig_prog.emit(d, t, c, s),

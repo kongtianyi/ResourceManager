@@ -98,6 +98,9 @@ class OCRConfig:
     device: str = "auto"              # auto | cuda | cpu
     min_score: float = 0.5            # 低于该置信度的文本块丢弃
     write_txt: bool = False           # 是否额外导出每图识别文本
+    include_videos: bool = False      # 同时识别视频画面中的文字（字幕/PPT/录屏）
+    video_interval: float = 2.0       # 视频抽帧间隔（秒）
+    video_max_frames: int = 3600      # 单个视频最多识别的帧数（防超长视频卡太久）
 
 
 @dataclass

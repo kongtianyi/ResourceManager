@@ -3,7 +3,7 @@
 import traceback
 from PySide6.QtCore import QThread, Signal
 
-from ..resindex import ResourceIndex
+from ..resindex import ResourceIndex, SRC_OCR
 from .engine import OCREngine, OCRUnavailable
 from . import runner as R
 
@@ -37,7 +37,7 @@ class OCRWorker(QThread):
         log = self._logger()
         index = None
         try:
-            index = ResourceIndex(self.db_path, logger=log)
+            index = ResourceIndex(self.db_path, logger=log, source=SRC_OCR)
             self.sig_phase.emit("加载 OCR 模型…")
             engine = OCREngine(device=self.cfg.device,
                                min_score=self.cfg.min_score, logger=log)

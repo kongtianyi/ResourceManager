@@ -18,7 +18,7 @@ from PySide6.QtGui import (QPixmap, QPainter, QPen, QColor, QTextDocument,
                            QAbstractTextDocumentLayout)
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QStackedWidget, QGridLayout, QSizePolicy
-from ..resindex import ResourceIndex, KIND_IMAGE, KIND_AUDIO, KIND_VIDEO, KIND_DOC
+from ..resindex import ResourceIndex, KIND_IMAGE, KIND_AUDIO, KIND_VIDEO, KIND_DOC, SRC_OCR, SRC_ASR
 from .widgets import page_layout, primary, EmptyState
 
 
@@ -30,6 +30,34 @@ def _fmt_time(sec):
 
 _KIND_LABEL = {KIND_AUDIO: "🎧 音频", KIND_VIDEO: "🎬 视频", KIND_IMAGE: "🖼 图片",
                KIND_DOC: "📄 文档"}
+
+
+def _kind_label(r):
+    """视频区分命中来源：语音转写 / 画面文字。"""
+    k = r.get('kind')
+    if k == KIND_VIDEO and r.get('source') in (SRC_OCR, SRC_ASR):
+        return "🎬 视频·" + ("画面" if r.get('source') == SRC_OCR else "语音")
+    return _KIND_LABEL.get(k, k or '')
+
+
+def _video_frame(path, t):
+    """取视频 t 秒处的一帧（QImage）；失败返回 None。"""
+    try:
+        import cv2
+        from PySide6.QtGui import QImage
+        cap = cv2.VideoCapture(path)
+        if not cap.isOpened():
+            return None
+        cap.set(cv2.CAP_PROP_POS_MSEC, max(0.0, float(t)) * 1000.0)
+        ok, fr = cap.read()
+        cap.release()
+        if not ok or fr is None:
+            return None
+        rgb = cv2.cvtColor(fr, cv2.COLOR_BGR2RGB)
+        h, w = rgb.shape[:2]
+        return QImage(rgb.data, w, h, 3 * w, QImage.Format_RGB888).copy()
+    except Exception:
+        return None
 
 
 def _mark_html(text, terms):
@@ -146,7 +174,7 @@ class GlobalSearchTab(QWidget):
         self.table.setItemDelegateForColumn(0, self.hl)
         self.table.setItemDelegateForColumn(3, self.hl)
         self.empty = EmptyState("输入关键字开始搜索\n\n"
-                                "先在「建立索引」里跑一遍图片文字 / 音频转写 / 文档抽取，内容才能被搜到")
+                                "先在「建立索引」里跑一遍画面文字 / 音频转写 / 文档抽取，内容才能被搜到")
         self.results_stack = QStackedWidget()
         self.results_stack.addWidget(self.empty)
         self.results_stack.addWidget(self.table)
@@ -197,13 +225,13 @@ class GlobalSearchTab(QWidget):
             self.index.close(); self.index = None
         idx = self._ensure_index()
         if not idx:
-            self.header.set_subtitle("索引为空：请先到「建立索引」里的图片文字 / 音频转写 / 文档抽取建立索引。")
+            self.header.set_subtitle("索引为空：请先到「建立索引」里的画面文字 / 音频转写 / 文档抽取建立索引。")
             return
         s = idx.stats()
         self.header.set_subtitle(
-            "已索引 %d 个文件（图片 %d · 音视频 %d · 文档 %d），%d 个文本片段 · 引擎 %s"
-            % (s['assets'], s['image'], s['audio'], s.get('doc', 0), s['units'],
-               "FTS5" if s['fts'] else "LIKE"))
+            "已索引 %d 个文件（图片 %d · 视频画面 %d · 音视频语音 %d · 文档 %d），%d 个文本片段 · 引擎 %s"
+            % (s['assets'], s['image'], s.get('video_ocr', 0), s.get('asr', s['audio']),
+               s.get('doc', 0), s['units'], "FTS5" if s['fts'] else "LIKE"))
         if self.ed.text().strip():
             self.search()
 
@@ -242,7 +270,7 @@ class GlobalSearchTab(QWidget):
         for r in self.rows:
             row = self.table.rowCount(); self.table.insertRow(row)
             self.table.setItem(row, 0, QTableWidgetItem(r.get('name', '')))
-            self.table.setItem(row, 1, QTableWidgetItem(_KIND_LABEL.get(r.get('kind'), r.get('kind', ''))))
+            self.table.setItem(row, 1, QTableWidgetItem(_kind_label(r)))
             self.table.setItem(row, 2, QTableWidgetItem(self._locator(r)))
             self.table.setItem(row, 3, QTableWidgetItem(r.get('text', '')))
         n_files = len({r['path'] for r in self.rows})
@@ -273,8 +301,14 @@ class GlobalSearchTab(QWidget):
         self._sync_actions(r)
         if not r:
             return
-        if r.get('kind') == KIND_IMAGE and os.path.exists(r['path']):
-            pix = QPixmap(r['path'])
+        is_vframe = (r.get('kind') == KIND_VIDEO and r.get('source') == SRC_OCR
+                     and r.get('t_start') is not None)
+        if (r.get('kind') == KIND_IMAGE or is_vframe) and os.path.exists(r['path']):
+            if is_vframe:                                  # 视频画面命中：取命中时刻那一帧
+                qimg = _video_frame(r['path'], (float(r['t_start']) + float(r.get('t_end') or r['t_start'])) / 2)
+                pix = QPixmap.fromImage(qimg) if qimg is not None else QPixmap()
+            else:
+                pix = QPixmap(r['path'])
             if not pix.isNull():
                 scaled = pix.scaled(self.preview.width(), self.preview.height(),
                                     Qt.KeepAspectRatio, Qt.SmoothTransformation)
@@ -290,7 +324,7 @@ class GlobalSearchTab(QWidget):
                     p.end()
                 self.preview.setPixmap(scaled)
                 return
-        lines = ["%s　%s" % (_KIND_LABEL.get(r.get('kind'), ''), os.path.basename(r['path']))]
+        lines = ["%s　%s" % (_kind_label(r), os.path.basename(r['path']))]
         if r.get('kind') == KIND_DOC:
             if r.get('t_start'):
                 lines.append("第 %d 页" % int(r['t_start']))
@@ -413,7 +447,7 @@ class GlobalSearchTab(QWidget):
         elif b_retry and clicked is b_retry:
             n = idx.reset_failed()
             self.refresh_index()
-            self.lbl.setText("已清除 %d 条失败记录，下次运行 OCR/转写会重新处理。" % n)
+            self.lbl.setText("已清除 %d 条失败记录，下次运行 OCR/转写/文档抽取会重新处理。" % n)
 
     @staticmethod
     def _os_open(path):
