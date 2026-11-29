@@ -1,9 +1,11 @@
 # -*- coding: utf-8 -*-
 """结果页签：摘要（表格） + 打开产物 + 重复照片清单。"""
 import os, sys, csv, subprocess
+from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton,
                                QTableWidget, QTableWidgetItem, QHeaderView,
                                QAbstractItemView, QMessageBox)
+from .widgets import page_layout, primary, card
 
 # 摘要里的"运行统计"键（其余键视为分类计数）
 _RUN_KEYS = ("总候选", "新增", "跳过", "失败", "已取消")
@@ -27,27 +29,45 @@ class ResultTab(QWidget):
     def __init__(self, state):
         super().__init__()
         self.state = state
-        v = QVBoxLayout(self)
-        self.lbl = QLabel("还没有运行结果。到左侧「运行整理」开始一次任务。")
-        self.lbl.setWordWrap(True)
+        v, self.header = page_layout(self, "整理结果", "最近一次整理任务的统计。")
+        b1 = primary(QPushButton("打开输出目录")); b1.clicked.connect(lambda: _open(self.state.cfg.output))
+        self.header.add_action(b1)
+
+        # 运行统计：一排数字卡片
+        self.stats_row = QHBoxLayout(); self.stats_row.setSpacing(12)
+        self.stat_labels = {}
+        for k in _RUN_KEYS:
+            f, fv = card()
+            num = QLabel("—"); num.setObjectName("statNum")
+            cap = QLabel(k); cap.setObjectName("hint")
+            fv.addWidget(num); fv.addWidget(cap)
+            self.stats_row.addWidget(f, 1)
+            self.stat_labels[k] = num
+        v.addLayout(self.stats_row)
+
+        self.lbl = QLabel("还没有运行结果。到左侧「整理任务」开始一次整理。")
+        self.lbl.setObjectName("hint"); self.lbl.setWordWrap(True)
         v.addWidget(self.lbl)
 
         self.table = QTableWidget(0, 2)
-        self.table.setHorizontalHeaderLabels(["项目", "数量"])
+        self.table.setHorizontalHeaderLabels(["分类", "数量"])
         self.table.setEditTriggers(QAbstractItemView.NoEditTriggers)
         self.table.setSelectionBehavior(QAbstractItemView.SelectRows)
+        self.table.setShowGrid(False)
+        self.table.setAlternatingRowColors(True)
         hh = self.table.horizontalHeader()
         hh.setSectionResizeMode(0, QHeaderView.Stretch)
         hh.setSectionResizeMode(1, QHeaderView.ResizeToContents)
+        hh.setDefaultAlignment(Qt.AlignLeft | Qt.AlignVCenter)
         self.table.verticalHeader().setVisible(False)
+        self.table.verticalHeader().setDefaultSectionSize(32)
         v.addWidget(self.table, 1)
 
-        h = QHBoxLayout()
-        b1 = QPushButton("打开输出目录"); b1.clicked.connect(lambda: _open(self.state.cfg.output))
+        h = QHBoxLayout(); h.setSpacing(8)
         b2 = QPushButton("打开 report.csv"); b2.clicked.connect(lambda: _open(os.path.join(self.state.cfg.output, "report.csv")))
         b3 = QPushButton("打开 unreadable.txt"); b3.clicked.connect(lambda: _open(os.path.join(self.state.cfg.output, "unreadable.txt")))
         b4 = QPushButton("导出重复照片清单"); b4.clicked.connect(self.export_duplicates)
-        h.addWidget(b1); h.addWidget(b2); h.addWidget(b3); h.addWidget(b4); h.addStretch(1)
+        h.addWidget(b2); h.addWidget(b3); h.addWidget(b4); h.addStretch(1)
         v.addLayout(h)
 
     def export_duplicates(self):
@@ -91,8 +111,9 @@ class ResultTab(QWidget):
         cat_items = sorted(((k, v) for k, v in summary.items()
                             if k not in _RUN_KEYS and k != "error"),
                            key=lambda kv: (-_num(kv[1]), kv[0]))
-        parts = ["%s %s" % (k, v) for k, v in run_items]
-        self.lbl.setText("本次运行：" + "　".join(parts) if parts else "（无数据）")
+        for k, lab in self.stat_labels.items():
+            lab.setText(str(summary.get(k, "—")))
+        self.lbl.setText("" if run_items else "（无数据）")
         for k, v in cat_items:
             row = self.table.rowCount(); self.table.insertRow(row)
             self.table.setItem(row, 0, QTableWidgetItem(str(k)))

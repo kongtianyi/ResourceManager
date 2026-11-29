@@ -17,7 +17,9 @@ from PySide6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QLineEdit, QPu
 from PySide6.QtGui import (QPixmap, QPainter, QPen, QColor, QTextDocument,
                            QAbstractTextDocumentLayout)
 from PySide6.QtCore import Qt
+from PySide6.QtWidgets import QStackedWidget, QGridLayout, QSizePolicy
 from ..resindex import ResourceIndex, KIND_IMAGE, KIND_AUDIO, KIND_VIDEO, KIND_DOC
+from .widgets import page_layout, primary, EmptyState
 
 
 def _fmt_time(sec):
@@ -88,72 +90,101 @@ class GlobalSearchTab(QWidget):
         self._build()
 
     def _build(self):
-        v = QVBoxLayout(self)
-        top = QHBoxLayout()
+        v, self.header = page_layout(self, "全局搜索", "")
+        self.b_refresh = QPushButton("刷新索引"); self.b_refresh.clicked.connect(self.refresh_index)
+        self.b_manage = QPushButton("索引管理"); self.b_manage.clicked.connect(self._manage_index)
+        self.header.add_action(self.b_refresh); self.header.add_action(self.b_manage)
+
+        # 搜索条：大输入框 + 筛选
+        top = QHBoxLayout(); top.setSpacing(8)
         self.ed = QLineEdit()
-        self.ed.setPlaceholderText("输入关键字（多词空格=同时包含）。中英不限、自动忽略大小写/全角半角")
+        self.ed.setObjectName("searchBox")
+        self.ed.setClearButtonEnabled(True)
+        self.ed.setPlaceholderText("搜索音频转写、图片文字、文档内容和文件名…（多个词用空格分隔，Ctrl+K 随时回到这里）")
         self.ed.returnPressed.connect(self.search)
         self.cmb_kind = QComboBox()
-        self.cmb_kind.addItem("全部", None)
-        self.cmb_kind.addItem("仅音频/视频", [KIND_AUDIO, KIND_VIDEO])
-        self.cmb_kind.addItem("仅图片", [KIND_IMAGE])
-        self.cmb_kind.addItem("仅文档", [KIND_DOC])
+        self.cmb_kind.addItem("全部类型", None)
+        self.cmb_kind.addItem("音频 / 视频", [KIND_AUDIO, KIND_VIDEO])
+        self.cmb_kind.addItem("图片", [KIND_IMAGE])
+        self.cmb_kind.addItem("文档", [KIND_DOC])
         self.cmb_kind.currentIndexChanged.connect(lambda _=0: self.search())
         self.cmb_limit = QComboBox()
         for n in (100, 400, 1000):
-            self.cmb_limit.addItem("上限 %d" % n, n)
+            self.cmb_limit.addItem("最多 %d 条" % n, n)
         self.cmb_limit.setCurrentIndex(1)
         self.chk_group = QCheckBox("按文件聚合")
         self.chk_group.stateChanged.connect(lambda _=0: self.search())
-        self.b_search = QPushButton("🔍 搜索"); self.b_search.clicked.connect(self.search)
-        self.b_refresh = QPushButton("刷新索引"); self.b_refresh.clicked.connect(self.refresh_index)
-        self.b_manage = QPushButton("索引管理"); self.b_manage.clicked.connect(self._manage_index)
+        self.b_search = primary(QPushButton("搜索")); self.b_search.clicked.connect(self.search)
         top.addWidget(self.ed, 1); top.addWidget(self.cmb_kind)
-        top.addWidget(self.cmb_limit); top.addWidget(self.chk_group)
-        top.addWidget(self.b_search); top.addWidget(self.b_refresh); top.addWidget(self.b_manage)
+        top.addWidget(self.cmb_limit); top.addWidget(self.chk_group); top.addWidget(self.b_search)
         v.addLayout(top)
 
-        self.lbl = QLabel(""); self.lbl.setWordWrap(True); v.addWidget(self.lbl)
+        self.lbl = QLabel(""); self.lbl.setObjectName("hint"); self.lbl.setWordWrap(True)
+        v.addWidget(self.lbl)
 
         split = QSplitter(Qt.Horizontal)
+        split.setChildrenCollapsible(False)
         self.table = QTableWidget(0, 4)
         self.table.setHorizontalHeaderLabels(["文件", "类型", "位置", "命中内容"])
         self.table.setEditTriggers(QAbstractItemView.NoEditTriggers)
         self.table.setSelectionBehavior(QAbstractItemView.SelectRows)
         self.table.setSelectionMode(QAbstractItemView.SingleSelection)
+        self.table.setShowGrid(False)
+        self.table.setAlternatingRowColors(True)
+        self.table.verticalHeader().setVisible(False)
+        self.table.verticalHeader().setDefaultSectionSize(32)
         hh = self.table.horizontalHeader()
         hh.setSectionResizeMode(0, QHeaderView.Interactive)
         hh.setSectionResizeMode(1, QHeaderView.ResizeToContents)
         hh.setSectionResizeMode(2, QHeaderView.ResizeToContents)
         hh.setSectionResizeMode(3, QHeaderView.Stretch)
-        self.table.setColumnWidth(0, 200)
+        hh.setDefaultAlignment(Qt.AlignLeft | Qt.AlignVCenter)
+        self.table.setColumnWidth(0, 220)
         self.table.doubleClicked.connect(lambda _=None: self._open_file())
         self.table.currentCellChanged.connect(lambda *a: self._on_select())
         self.hl = HighlightDelegate(self.table)
         self.table.setItemDelegateForColumn(0, self.hl)
         self.table.setItemDelegateForColumn(3, self.hl)
-        split.addWidget(self.table)
+        self.empty = EmptyState("输入关键字开始搜索\n\n"
+                                "先在「建立索引」里跑一遍图片文字 / 音频转写 / 文档抽取，内容才能被搜到")
+        self.results_stack = QStackedWidget()
+        self.results_stack.addWidget(self.empty)
+        self.results_stack.addWidget(self.table)
+        split.addWidget(self.results_stack)
 
-        self.preview = QLabel("选中一行查看预览")
+        # 右侧：预览 + 针对选中项的操作（随选中类型启用/禁用）
+        side = QWidget(); sv = QVBoxLayout(side); sv.setContentsMargins(0, 0, 0, 0); sv.setSpacing(8)
+        self.preview = QLabel("选中一条结果查看预览")
+        self.preview.setObjectName("preview")
         self.preview.setAlignment(Qt.AlignCenter)
-        self.preview.setMinimumWidth(260)
+        self.preview.setMinimumWidth(280)
         self.preview.setWordWrap(True)
-        self.preview.setStyleSheet("color:#555;border:1px solid #ddd;background:#fafafa;padding:6px;")
-        split.addWidget(self.preview)
+        self.preview.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Expanding)
+        sv.addWidget(self.preview, 1)
+        grid = QGridLayout(); grid.setSpacing(6)
+        self.b_open = primary(QPushButton("打开文件")); self.b_open.clicked.connect(self._open_file)
+        self.b_play = QPushButton("▶ 跳转播放"); self.b_play.clicked.connect(self._play_at)
+        self.b_folder = QPushButton("在文件夹中显示"); self.b_folder.clicked.connect(self._open_folder)
+        self.b_copy = QPushButton("复制路径"); self.b_copy.clicked.connect(self._copy_path)
+        self.b_ts = QPushButton("复制时间戳"); self.b_ts.clicked.connect(self._copy_ts)
+        grid.addWidget(self.b_open, 0, 0); grid.addWidget(self.b_play, 0, 1)
+        grid.addWidget(self.b_folder, 1, 0); grid.addWidget(self.b_copy, 1, 1)
+        grid.addWidget(self.b_ts, 2, 0, 1, 2)
+        sv.addLayout(grid)
+        split.addWidget(side)
         split.setStretchFactor(0, 3); split.setStretchFactor(1, 1)
+        split.setSizes([900, 340])
         v.addWidget(split, 1)
-
-        bar = QHBoxLayout()
-        b_open = QPushButton("打开文件"); b_open.clicked.connect(self._open_file)
-        b_folder = QPushButton("打开所在文件夹"); b_folder.clicked.connect(self._open_folder)
-        b_copy = QPushButton("复制路径"); b_copy.clicked.connect(self._copy_path)
-        b_ts = QPushButton("复制时间戳"); b_ts.clicked.connect(self._copy_ts)
-        b_play = QPushButton("▶ 跳转播放"); b_play.clicked.connect(self._play_at)
-        bar.addWidget(b_open); bar.addWidget(b_folder); bar.addWidget(b_copy)
-        bar.addWidget(b_ts); bar.addWidget(b_play); bar.addStretch(1)
-        v.addLayout(bar)
+        self._sync_actions(None)
 
         self.refresh_index()
+
+    def _sync_actions(self, r):
+        has = r is not None
+        av = has and r.get('kind') in (KIND_AUDIO, KIND_VIDEO) and r.get('t_start') is not None
+        for b in (self.b_open, self.b_folder, self.b_copy):
+            b.setEnabled(has)
+        self.b_play.setEnabled(bool(av)); self.b_ts.setEnabled(bool(av))
 
     # ---------- 索引 ----------
     def _ensure_index(self):
@@ -166,12 +197,13 @@ class GlobalSearchTab(QWidget):
             self.index.close(); self.index = None
         idx = self._ensure_index()
         if not idx:
-            self.lbl.setText("索引为空。请先到「文字识别(OCR)」或「音频·转写与索引」建立索引。")
+            self.header.set_subtitle("索引为空：请先到「建立索引」里的图片文字 / 音频转写 / 文档抽取建立索引。")
             return
         s = idx.stats()
-        self.lbl.setText("索引：%d 个资产（图片 %d / 音视频 %d）/ %d 个文本单元　引擎：%s"
-                         % (s['assets'], s['image'], s['audio'], s['units'],
-                            "FTS5(快)" if s['fts'] else "LIKE"))
+        self.header.set_subtitle(
+            "已索引 %d 个文件（图片 %d · 音视频 %d · 文档 %d），%d 个文本片段 · 引擎 %s"
+            % (s['assets'], s['image'], s['audio'], s.get('doc', 0), s['units'],
+               "FTS5" if s['fts'] else "LIKE"))
         if self.ed.text().strip():
             self.search()
 
@@ -202,6 +234,11 @@ class GlobalSearchTab(QWidget):
             self.rows = [grouped[p] for p in order]
         self.hl.terms = [t for t in q.split() if t]      # 高亮关键词
         self.table.setRowCount(0)
+        self.results_stack.setCurrentWidget(self.table if self.rows else self.empty)
+        if not self.rows:
+            self.empty.setText("没有找到「%s」\n\n换个关键字，或检查类型筛选" % q)
+        self._sync_actions(None)
+        self.preview.setPixmap(QPixmap()); self.preview.setText("选中一条结果查看预览")
         for r in self.rows:
             row = self.table.rowCount(); self.table.insertRow(row)
             self.table.setItem(row, 0, QTableWidgetItem(r.get('name', '')))
@@ -209,8 +246,8 @@ class GlobalSearchTab(QWidget):
             self.table.setItem(row, 2, QTableWidgetItem(self._locator(r)))
             self.table.setItem(row, 3, QTableWidgetItem(r.get('text', '')))
         n_files = len({r['path'] for r in self.rows})
-        self.lbl.setText("命中 %d 处，分布在 %d 个文件。双击某行打开对应文件。" % (len(self.rows), n_files)
-                         if self.rows else "没有命中。换个关键字试试。")
+        self.lbl.setText("命中 %d 处，分布在 %d 个文件 · 双击打开" % (len(self.rows), n_files)
+                         if self.rows else "")
 
     @staticmethod
     def _locator(r):
@@ -233,6 +270,7 @@ class GlobalSearchTab(QWidget):
 
     def _on_select(self):
         r = self._sel()
+        self._sync_actions(r)
         if not r:
             return
         if r.get('kind') == KIND_IMAGE and os.path.exists(r['path']):

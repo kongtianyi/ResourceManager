@@ -18,6 +18,7 @@ from PySide6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushB
 from ..models import DEFAULT_EXCLUDE
 from ..gallery import Gallery
 from .gallery_tab import FaceSelectDialog, np_to_pixmap
+from .widgets import page_layout, primary
 
 
 class ScanWorker(QThread):
@@ -62,45 +63,56 @@ class FaceSearchTab(QWidget):
         self._build()
 
     def _build(self):
-        v = QVBoxLayout(self)
+        v, self.header = page_layout(
+            self, "人脸搜索",
+            "选一张含目标人脸的照片：先告诉你 TA 最像人物库里的谁，再在目录里找出所有同一个人的照片。")
 
+        from PySide6.QtWidgets import QFrame
+        cardf = QFrame(); cardf.setObjectName("card")
+        ch = QHBoxLayout(cardf); ch.setContentsMargins(16, 14, 16, 14); ch.setSpacing(14)
+        self.lbl_face = QLabel("未选择")
+        self.lbl_face.setFixedSize(88, 88)
+        self.lbl_face.setObjectName("preview")
+        self.lbl_face.setAlignment(Qt.AlignCenter)
+        ch.addWidget(self.lbl_face)
+        col = QVBoxLayout(); col.setSpacing(8)
         r1 = QHBoxLayout()
-        b_pick = QPushButton("① 选一张含目标人脸的照片…")
+        b_pick = primary(QPushButton("① 选择照片…"))
         b_pick.clicked.connect(self._pick_photo)
         r1.addWidget(b_pick)
-        self.lbl_face = QLabel("（未选择）")
-        self.lbl_face.setFixedSize(72, 72)
-        self.lbl_face.setStyleSheet("border:1px solid #ccc;background:#fafafa;color:#999;font-size:10px;")
-        self.lbl_face.setAlignment(Qt.AlignCenter)
-        r1.addWidget(self.lbl_face)
-        self.lbl_who = QLabel("")
+        self.lbl_who = QLabel("还没有选择目标人脸")
+        self.lbl_who.setObjectName("hint")
         self.lbl_who.setWordWrap(True)
         r1.addWidget(self.lbl_who, 1)
-        v.addLayout(r1)
-
-        r2 = QHBoxLayout()
-        r2.addWidget(QLabel("② 搜索目录："))
+        col.addLayout(r1)
+        r2 = QHBoxLayout(); r2.setSpacing(8)
+        r2.addWidget(QLabel("② 搜索目录"))
         self.ed_dir = QLineEdit(self.state.cfg.output or "")
         r2.addWidget(self.ed_dir, 1)
-        b_br = QPushButton("浏览"); b_br.clicked.connect(self._browse); r2.addWidget(b_br)
-        r2.addWidget(QLabel("相似度≥"))
+        b_br = QPushButton("浏览…"); b_br.clicked.connect(self._browse); r2.addWidget(b_br)
+        r2.addWidget(QLabel("相似度 ≥"))
         self.spin = QDoubleSpinBox(); self.spin.setRange(0.1, 0.9)
         self.spin.setSingleStep(0.05); self.spin.setValue(0.35)
         r2.addWidget(self.spin)
-        self.b_go = QPushButton("③ 开始搜索"); self.b_go.clicked.connect(self._start)
+        self.b_go = primary(QPushButton("③ 开始搜索")); self.b_go.clicked.connect(self._start)
         r2.addWidget(self.b_go)
-        v.addLayout(r2)
+        col.addLayout(r2)
+        ch.addLayout(col, 1)
+        v.addWidget(cardf)
 
-        self.pbar = QProgressBar(); v.addWidget(self.pbar)
-        self.lbl = QLabel("选脸后会先告诉你 TA 最像人物库里的谁；再对目录扫脸找出所有同人照片"
-                          "（目录大时较慢，建议对已整理的输出目录搜）。")
-        self.lbl.setWordWrap(True); v.addWidget(self.lbl)
+        self.pbar = QProgressBar(); self.pbar.setTextVisible(False); self.pbar.setFixedHeight(6)
+        v.addWidget(self.pbar)
+        self.lbl = QLabel("目录大时较慢，建议对已整理的输出目录搜索。")
+        self.lbl.setObjectName("hint"); self.lbl.setWordWrap(True); v.addWidget(self.lbl)
 
         self.grid = QListWidget()
         self.grid.setViewMode(QListView.IconMode)
-        self.grid.setIconSize(QSize(144, 144))
+        self.grid.setIconSize(QSize(160, 160))
+        self.grid.setGridSize(QSize(184, 200))
         self.grid.setResizeMode(QListView.Adjust)
+        self.grid.setMovement(QListView.Static)
         self.grid.setSpacing(8)
+        self.grid.setWordWrap(True)
         self.grid.itemDoubleClicked.connect(self._open_item)
         v.addWidget(self.grid, 1)
 

@@ -9,6 +9,9 @@ CARD = "#ffffff"          # 卡片/输入底
 BORDER = "#e2e5ec"
 TEXT = "#1f2430"
 TEXT_MUTED = "#8a90a0"
+TEXT_SUB = "#5b6272"       # 次要正文（说明文字）
+DANGER = "#d64545"
+SUCCESS = "#2f9e6b"
 
 APP_QSS = f"""
 * {{
@@ -51,6 +54,54 @@ QListWidget#sideNav::item:disabled {{     /* 分组标题 */
     padding: 6px 10px 2px 6px;
 }}
 
+/* ---------- 页头 / 卡片 / 说明 ---------- */
+QLabel#pageTitle {{ font-size: 20px; font-weight: 700; }}
+QLabel#pageSubtitle {{ color: {TEXT_SUB}; }}
+QFrame#card {{
+    background: {CARD};
+    border: 1px solid {BORDER};
+    border-radius: 12px;
+}}
+QLabel#cardTitle {{ font-size: 14px; font-weight: 600; }}
+QLabel#hint {{ color: {TEXT_MUTED}; font-size: 12px; }}
+QLabel#phase {{ color: {TEXT_SUB}; font-weight: 600; }}
+QLabel#counts {{
+    background: #f4f6fb; border-radius: 8px; padding: 8px 10px; color: {TEXT_SUB};
+}}
+QLabel#emptyState {{ color: {TEXT_MUTED}; font-size: 14px; padding: 40px; }}
+QLabel#preview {{
+    background: {CARD}; border: 1px solid {BORDER}; border-radius: 12px;
+    color: {TEXT_SUB}; padding: 12px;
+}}
+QLabel#statusDot {{ color: {TEXT_MUTED}; font-size: 11px; padding: 6px 8px; }}
+QLabel#statusDot[busy="true"] {{ color: {ACCENT}; font-weight: 600; }}
+QScrollArea#plainScroll, QScrollArea#plainScroll > QWidget > QWidget {{ background: transparent; }}
+QWidget#thumbHolder {{ background: transparent; }}
+QPlainTextEdit#log {{
+    font-family: "Cascadia Mono", "Consolas", "Microsoft YaHei UI", monospace;
+    font-size: 12px; background: #fafbfd; color: {TEXT_SUB};
+}}
+QToolButton#disclosure, QToolButton#link {{
+    border: none; background: transparent; color: {TEXT_SUB}; font-weight: 600; padding: 2px 0;
+}}
+QToolButton#link {{ color: {ACCENT}; font-weight: 400; }}
+QToolButton#disclosure:hover, QToolButton#link:hover {{ color: {ACCENT}; }}
+QFrame#thumbCard {{
+    background: {CARD}; border: 1px solid {BORDER}; border-radius: 10px;
+}}
+QFrame#thumbCard:hover {{ border-color: #b9c6e6; }}
+QFrame#thumbCard[checked="true"] {{ border: 2px solid {ACCENT}; background: {ACCENT_SOFT}; }}
+QLabel#thumbCaption {{ color: {TEXT_SUB}; font-size: 11px; }}
+QLabel#statNum {{ font-size: 24px; font-weight: 700; }}
+QLineEdit#searchBox {{ padding: 7px 12px; font-size: 14px; border-radius: 8px; }}
+QPushButton#thumbBtn {{ border: none; background: #f4f6fa; border-radius: 6px; padding: 0; }}
+QPushButton#thumbBtn:hover {{ background: {ACCENT_SOFT}; }}
+QListWidget#personList::item {{ padding: 7px 8px; border-radius: 6px; }}
+QTableWidget {{ alternate-background-color: #fafbfd; }}
+QFrame#actionBar {{
+    background: {CARD}; border: 1px solid {BORDER}; border-radius: 12px;
+}}
+
 /* ---------- 按钮 ---------- */
 QPushButton {{
     background: {CARD};
@@ -62,10 +113,14 @@ QPushButton {{
 QPushButton:hover {{ background: #f2f5fb; border-color: #c9cfdb; }}
 QPushButton:pressed {{ background: {ACCENT_SOFT}; }}
 QPushButton:disabled {{ color: {TEXT_MUTED}; background: #f3f4f7; }}
-QPushButton:default {{
-    background: {ACCENT}; color: white; border-color: {ACCENT};
+QPushButton:default, QPushButton[variant="primary"] {{
+    background: {ACCENT}; color: white; border-color: {ACCENT}; font-weight: 600;
+    padding: 6px 18px;
 }}
-QPushButton:default:hover {{ background: {ACCENT_HOVER}; }}
+QPushButton:default:hover, QPushButton[variant="primary"]:hover {{ background: {ACCENT_HOVER}; }}
+QPushButton[variant="primary"]:disabled {{ background: #a9bdec; border-color: #a9bdec; color: #eef2fc; }}
+QPushButton[variant="danger"] {{ color: {DANGER}; }}
+QPushButton[variant="danger"]:hover {{ background: #fdf0f0; border-color: #efc4c4; }}
 
 /* ---------- 输入类 ---------- */
 QLineEdit, QComboBox, QSpinBox, QDoubleSpinBox, QDateEdit, QTimeEdit {{
@@ -129,13 +184,12 @@ QTableWidget::item:selected {{ background: {ACCENT_SOFT}; color: {TEXT}; }}
 QProgressBar {{
     background: #eceef3;
     border: none;
-    border-radius: 7px;
-    height: 14px;
+    border-radius: 4px;
     text-align: center;
     font-size: 11px;
     color: {TEXT};
 }}
-QProgressBar::chunk {{ background: {ACCENT}; border-radius: 7px; }}
+QProgressBar::chunk {{ background: {ACCENT}; border-radius: 4px; }}
 
 /* ---------- 滚动条 ---------- */
 QScrollBar:vertical {{ background: transparent; width: 10px; margin: 2px; }}
@@ -157,7 +211,10 @@ QToolTip {{
     background: {CARD}; color: {TEXT};
     border: 1px solid {BORDER}; border-radius: 4px; padding: 4px 6px;
 }}
-QSplitter::handle {{ background: {BORDER}; }}
+QSplitter::handle {{ background: transparent; }}
+QSplitter::handle:horizontal {{ width: 12px; }}
+QSplitter::handle:vertical {{ height: 12px; }}
+QSplitter::handle:hover {{ background: #e6eaf3; border-radius: 3px; }}
 QStatusBar {{ background: {CARD}; border-top: 1px solid {BORDER}; }}
 """
 

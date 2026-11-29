@@ -7,12 +7,13 @@ import numpy as np
 from PySide6.QtWidgets import (QWidget, QHBoxLayout, QVBoxLayout, QListWidget, QPushButton,
                                QLabel, QFileDialog, QInputDialog, QMessageBox, QDialog,
                                QGridLayout, QDoubleSpinBox, QFormLayout, QApplication,
-                               QScrollArea, QFrame)
+                               QScrollArea, QFrame, QSizePolicy)
 from PySide6.QtGui import QImage, QPixmap, QIcon
 from PySide6.QtCore import Qt, QSize
 from ..gallery import Gallery
 from ..face_engine import FaceEngine
 from ..decoder import open_image
+from .widgets import page_layout, primary, danger, FlowLayout, clear_layout, EmptyState, open_path, reveal_path
 
 
 def np_to_pixmap(arr):
@@ -67,6 +68,10 @@ class GalleryTab(QWidget):
         self.fe = None
         self._build()
         self._refresh()
+        if self.lst.currentRow() < 0 and self.lst.count():
+            self.lst.setCurrentRow(0)
+        else:
+            self._on_select()
 
     def _ensure_fe(self):
         if self.fe is None:
@@ -79,46 +84,87 @@ class GalleryTab(QWidget):
         return self.fe
 
     def _build(self):
-        root = QHBoxLayout(self)
-        # 左：人物列表 + 操作
-        left = QVBoxLayout()
-        left.addWidget(QLabel("人物"))
-        self.lst = QListWidget()
-        self.lst.currentRowChanged.connect(lambda _: self._on_select())
-        left.addWidget(self.lst, 1)
-        row1 = QHBoxLayout()
-        for txt, fn in (("新建", self.new_person), ("删除", self.remove_person)):
-            b = QPushButton(txt); b.clicked.connect(fn); row1.addWidget(b)
-        left.addLayout(row1)
-        row2 = QHBoxLayout()
-        for txt, fn in (("重命名/合并", self.rename_person), ("设为本人", self.set_self)):
-            b = QPushButton(txt); b.clicked.connect(fn); row2.addWidget(b)
-        left.addLayout(row2)
-        b_cal = QPushButton("🎯 阈值校准（用现有样本自动建议）")
+        root, self.header = page_layout(
+            self, "人物库",
+            "录入本人、家人和朋友的样例人脸作为识别底库。整理照片时按这里的人物和阈值识别。")
+        b_cal = QPushButton("🎯 阈值校准"); b_cal.setToolTip("用现有样本做留一验证，自动建议每人的识别阈值")
         b_cal.clicked.connect(self.calibrate)
-        left.addWidget(b_cal)
-        root.addLayout(left, 1)
+        self.header.add_action(b_cal)
+        b_new = primary(QPushButton("＋ 新建人物")); b_new.clicked.connect(self.new_person)
+        self.header.add_action(b_new)
 
-        # 右：详情 + 人脸预览
-        right = QVBoxLayout()
-        self.lbl_name = QLabel("（未选择人物）")
-        self.lbl_name.setStyleSheet("font-size:16px;font-weight:bold;")
-        right.addWidget(self.lbl_name)
-        form = QFormLayout()
-        self.lbl_count = QLabel("0")
-        form.addRow("人脸样本数：", self.lbl_count)
+        from PySide6.QtWidgets import QSplitter, QLineEdit
+        split = QSplitter(Qt.Horizontal); split.setChildrenCollapsible(False)
+
+        # 左：人物列表（可过滤）
+        left = QFrame(); left.setObjectName("card")
+        lv = QVBoxLayout(left); lv.setContentsMargins(12, 12, 12, 12); lv.setSpacing(8)
+        self.ed_filter = QLineEdit(); self.ed_filter.setPlaceholderText("筛选人物…")
+        self.ed_filter.setClearButtonEnabled(True)
+        self.ed_filter.textChanged.connect(self._apply_filter)
+        lv.addWidget(self.ed_filter)
+        self.lst = QListWidget()
+        self.lst.setObjectName("personList")
+        self.lst.currentRowChanged.connect(lambda _: self._on_select())
+        lv.addWidget(self.lst, 1)
+        self.lbl_total = QLabel(""); self.lbl_total.setObjectName("hint")
+        lv.addWidget(self.lbl_total)
+        left.setMinimumWidth(200); left.setMaximumWidth(320)
+        split.addWidget(left)
+
+        # 右：人物详情
+        right = QFrame(); right.setObjectName("card")
+        rv = QVBoxLayout(right); rv.setContentsMargins(16, 14, 16, 14); rv.setSpacing(10)
+        head = QHBoxLayout(); head.setSpacing(8)
+        self.lbl_name = QLabel("（未选择人物）"); self.lbl_name.setObjectName("pageTitle")
+        self.lbl_name.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+        self.lbl_name.setMinimumWidth(80)
+        head.addWidget(self.lbl_name, 1)
+        self.lbl_count = QLabel("0"); self.lbl_count.setObjectName("hint")
+        self.lbl_count.setVisible(False)          # 数量并入标题显示，保留字段供兼容
+        self.b_rename = QPushButton("重命名 / 合并"); self.b_rename.clicked.connect(self.rename_person)
+        self.b_self = QPushButton("设为本人"); self.b_self.clicked.connect(self.set_self)
+        self.b_remove = danger(QPushButton("删除")); self.b_remove.clicked.connect(self.remove_person)
+        for b in (self.b_rename, self.b_self, self.b_remove):
+            head.addWidget(b)
+        rv.addLayout(head)
+
+        bar = QHBoxLayout(); bar.setSpacing(8)
+        bar.addWidget(QLabel("识别阈值"))
         self.spin = QDoubleSpinBox(); self.spin.setRange(0.0, 1.0); self.spin.setSingleStep(0.01)
         self.spin.setValue(0.30); self.spin.valueChanged.connect(self._on_threshold)
-        form.addRow("识别阈值：", self.spin)
-        right.addLayout(form)
-        b_add = QPushButton("＋ 添加样例图（自动框脸）"); b_add.clicked.connect(self.add_samples)
-        right.addWidget(b_add)
-        right.addWidget(QLabel("这个人的代表人脸（点 × 删除标错的，名字标错就用左侧“重命名/合并”）："))
+        self.spin.setToolTip("相似度高于该值才认为是此人；越高越严格。")
+        bar.addWidget(self.spin)
+        hint = QLabel("点缩略图放大，标错的点「删除」；名字标错用「重命名 / 合并」")
+        hint.setObjectName("hint"); hint.setWordWrap(True)
+        hint.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+        bar.addWidget(hint, 1)
+        self.b_add = primary(QPushButton("＋ 添加样例图")); self.b_add.clicked.connect(self.add_samples)
+        self.b_add.setToolTip("选择照片，自动框脸；多张脸时让你点选")
+        bar.addWidget(self.b_add)
+        rv.addLayout(bar)
+
         self.scroll = QScrollArea(); self.scroll.setWidgetResizable(True)
-        self.holder = QWidget(); self.pgrid = QGridLayout(self.holder)
+        self.scroll.setFrameShape(QFrame.NoFrame)
+        self.holder = QWidget(); self.holder.setObjectName("thumbHolder")
+        self.pgrid = FlowLayout(self.holder, spacing=10)
         self.scroll.setWidget(self.holder)
-        right.addWidget(self.scroll, 1)
-        root.addLayout(right, 2)
+        rv.addWidget(self.scroll, 1)
+        split.addWidget(right)
+        split.setStretchFactor(0, 0); split.setStretchFactor(1, 1)
+        split.setSizes([260, 1000])
+        root.addWidget(split, 1)
+        self._set_detail_enabled(False)
+
+    def _set_detail_enabled(self, on):
+        for w in (self.b_rename, self.b_self, self.b_remove, self.spin, self.b_add):
+            w.setEnabled(on)
+
+    def _apply_filter(self, text):
+        t = text.strip().lower()
+        for i in range(self.lst.count()):
+            name = self._names[i] if i < len(getattr(self, "_names", [])) else ""
+            self.lst.item(i).setHidden(bool(t) and t not in name.lower())
 
     # ---------- 数据 ----------
     def _refresh(self):
@@ -128,8 +174,11 @@ class GalleryTab(QWidget):
             tag = "（本人）" if p.is_self else ""
             self.lst.addItem("%s%s  [%d]" % (p.name, tag, self.gallery.sample_count(p.name)))
         self._names = list(self.gallery.persons.keys())
+        total = sum(self.gallery.sample_count(n) for n in self._names)
+        self.lbl_total.setText("%d 人 · %d 个人脸样本" % (len(self._names), total))
         if cur in self._names:
             self.lst.setCurrentRow(self._names.index(cur))
+        self._apply_filter(self.ed_filter.text())
 
     def _current_name(self):
         i = self.lst.currentRow()
@@ -138,29 +187,34 @@ class GalleryTab(QWidget):
         return None
 
     def _clear_grid(self):
-        while self.pgrid.count():
-            it = self.pgrid.takeAt(0); w = it.widget()
-            if w: w.deleteLater()
+        clear_layout(self.pgrid)
 
     def _on_select(self):
         name = self._current_name()
         self._clear_grid()
         if not name:
-            self.lbl_name.setText("（未选择人物）"); self.lbl_count.setText("0"); return
+            self.lbl_name.setText("选择左侧人物查看样例"); self.lbl_count.setText("")
+            self._set_detail_enabled(False); return
+        self._set_detail_enabled(True)
         p = self.gallery.persons[name]
-        self.lbl_name.setText(name + ("　（本人）" if p.is_self else ""))
-        self.lbl_count.setText(str(self.gallery.sample_count(name)))
+        import html as _html
+        self.lbl_count.setText("%d 个人脸样本" % self.gallery.sample_count(name))
+        self.lbl_name.setText('%s%s&nbsp;&nbsp;<span style="font-size:13px;font-weight:400;color:#8a90a0;">%s</span>'
+                              % (_html.escape(name), "&nbsp;·&nbsp;本人" if p.is_self else "",
+                                 self.lbl_count.text()))
         self.spin.blockSignals(True); self.spin.setValue(p.threshold); self.spin.blockSignals(False)
         # 预览缩略图
-        cols = 4
         samples = self.gallery.sample_paths(name)
         if not samples:
-            self.pgrid.addWidget(QLabel("（暂无预览图。重新跑一次“人脸聚类标注”会给每人存代表脸。）"), 0, 0)
+            e = QLabel("暂无预览图。用「＋ 添加样例图」，或在「聚类标注」里给此人打标后会自动存代表脸。")
+            e.setObjectName("hint"); e.setWordWrap(True); e.setFixedWidth(420)
+            self.pgrid.addWidget(e)
             return
         for i, (fn, path) in enumerate(samples):
-            card = QFrame(); card.setFrameShape(QFrame.StyledPanel)
-            cv = QVBoxLayout(card); cv.setContentsMargins(4, 4, 4, 4)
-            btn = QPushButton(); pix = QPixmap(path)
+            card = QFrame(); card.setObjectName("thumbCard"); card.setFixedWidth(176)
+            cv = QVBoxLayout(card); cv.setContentsMargins(6, 6, 6, 6); cv.setSpacing(6)
+            btn = QPushButton(); btn.setObjectName("thumbBtn"); btn.setFixedSize(162, 162)
+            pix = QPixmap(path)
             if not pix.isNull():
                 btn.setIcon(QIcon(pix)); btn.setIconSize(QSize(150, 150))
             src = self.gallery.source_of(name, fn)
@@ -175,10 +229,10 @@ class GalleryTab(QWidget):
                 b_src.setEnabled(False)
             b_src.clicked.connect(lambda _=False, n=name, f=fn: self._open_source(n, f))
             brow.addWidget(b_src)
-            x = QPushButton("× 删除"); x.clicked.connect(lambda _=False, n=name, f=fn: self._del_sample(n, f))
+            x = danger(QPushButton("删除")); x.clicked.connect(lambda _=False, n=name, f=fn: self._del_sample(n, f))
             brow.addWidget(x)
             cv.addLayout(brow)
-            self.pgrid.addWidget(card, i // cols, i % cols)
+            self.pgrid.addWidget(card)
 
     def _del_sample(self, name, fn):
         self.gallery.remove_sample(name, fn)

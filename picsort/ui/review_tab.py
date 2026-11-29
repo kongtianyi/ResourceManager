@@ -14,6 +14,7 @@ from ..ledger import Ledger
 from ..models import (CAT_SELF, CAT_GROUP, CAT_PERSON, CAT_OTHERS, CAT_SCENERY,
                       CAT_CHAT, CAT_SCREENSHOT, CAT_MEME, CAT_OTHER, VIDEO_EXT)
 from .. import organizer
+from .widgets import page_layout, primary, FlowLayout, clear_layout
 
 PAGE_SIZE = 24
 _ALL_CATS = [CAT_SELF, CAT_GROUP, CAT_PERSON, CAT_OTHERS, CAT_SCENERY,
@@ -84,55 +85,74 @@ class ReviewTab(QWidget):
 
     # ---------- UI ----------
     def _build(self):
-        v = QVBoxLayout(self)
+        v, self.header = page_layout(
+            self, "抽查纠错",
+            "翻看整理结果，勾选分错的照片后批量更正：会移动文件、回写台账，明细记在输出目录 corrections.csv。")
 
-        top = QHBoxLayout()
-        top.addWidget(QLabel("输出目录："))
+        top = QHBoxLayout(); top.setSpacing(8)
+        top.addWidget(QLabel("输出目录"))
         self.ed_out = QLineEdit(self.state.cfg.output or "")
         top.addWidget(self.ed_out, 1)
-        b_br = QPushButton("浏览"); b_br.clicked.connect(self._browse); top.addWidget(b_br)
-        b_load = QPushButton("载入台账"); b_load.clicked.connect(self.reload); top.addWidget(b_load)
+        b_br = QPushButton("浏览…"); b_br.clicked.connect(self._browse); top.addWidget(b_br)
+        b_load = primary(QPushButton("载入台账")); b_load.clicked.connect(self.reload); top.addWidget(b_load)
         v.addLayout(top)
 
-        fl = QHBoxLayout()
-        fl.addWidget(QLabel("筛选："))
-        self.cmb_filter = QComboBox()
+        fl = QHBoxLayout(); fl.setSpacing(8)
+        fl.addWidget(QLabel("筛选"))
+        self.cmb_filter = QComboBox(); self.cmb_filter.setMinimumWidth(240)
         self.cmb_filter.currentIndexChanged.connect(lambda _=0: self._goto(0))
-        fl.addWidget(self.cmb_filter, 1)
-        self.b_prev = QPushButton("← 上一页"); self.b_prev.clicked.connect(lambda: self._goto(self.page - 1))
-        self.b_next = QPushButton("下一页 →"); self.b_next.clicked.connect(lambda: self._goto(self.page + 1))
-        self.lbl_page = QLabel("")
-        fl.addWidget(self.b_prev); fl.addWidget(self.lbl_page); fl.addWidget(self.b_next)
+        fl.addWidget(self.cmb_filter)
+        fl.addStretch(1)
+        self.b_prev = QPushButton("‹ 上一页"); self.b_prev.clicked.connect(lambda: self._goto(self.page - 1))
+        self.b_next = QPushButton("下一页 ›"); self.b_next.clicked.connect(lambda: self._goto(self.page + 1))
+        self.lbl_page = QLabel(""); self.lbl_page.setObjectName("hint")
+        fl.addWidget(self.lbl_page); fl.addWidget(self.b_prev); fl.addWidget(self.b_next)
         v.addLayout(fl)
 
-        self.lbl_tip = QLabel("载入台账后，浏览缩略图并勾选分错的照片，在下方选择正确分类后应用。"
-                              "更正会移动文件并回写台账；report 明细见输出目录 corrections.csv。")
-        self.lbl_tip.setWordWrap(True)
+        self.lbl_tip = QLabel("载入台账后在这里浏览缩略图；点卡片或勾选框选中分错的照片。")
+        self.lbl_tip.setObjectName("hint"); self.lbl_tip.setWordWrap(True)
         v.addWidget(self.lbl_tip)
 
         self.scroll = QScrollArea(); self.scroll.setWidgetResizable(True)
-        self.holder = QWidget(); self.grid = QGridLayout(self.holder)
+        self.holder = QWidget(); self.holder.setObjectName("thumbHolder")
+        self.grid = FlowLayout(self.holder, spacing=10)
         self.scroll.setWidget(self.holder)
         v.addWidget(self.scroll, 1)
 
-        bot = QHBoxLayout()
+        # 底部批量操作条
+        barf = QFrame(); barf.setObjectName("actionBar")
+        bot = QHBoxLayout(barf); bot.setContentsMargins(12, 8, 12, 8); bot.setSpacing(8)
         b_all = QPushButton("全选本页"); b_all.clicked.connect(self._check_all); bot.addWidget(b_all)
-        bot.addWidget(QLabel("　更正为："))
+        self.lbl_sel = QLabel("已选 0"); self.lbl_sel.setObjectName("hint"); bot.addWidget(self.lbl_sel)
+        bot.addSpacing(12)
+        bot.addWidget(QLabel("更正为"))
         self.cmb_cat = QComboBox(); self.cmb_cat.addItems(_ALL_CATS)
         self.cmb_cat.currentIndexChanged.connect(self._on_cat_change)
         bot.addWidget(self.cmb_cat)
-        self.ed_person = QLineEdit(); self.ed_person.setPlaceholderText("人物姓名（合照可填 甲&乙）")
-        self.ed_person.setMaximumWidth(220); self.ed_person.setEnabled(False)
+        self.ed_person = QLineEdit(); self.ed_person.setPlaceholderText("人物姓名（合照填 甲&乙）")
+        self.ed_person.setMaximumWidth(200); self.ed_person.setMinimumWidth(120); self.ed_person.setEnabled(False)
         bot.addWidget(self.ed_person)
-        self.chk_learn = QCheckBox("并把人脸加入该人物样例")
+        self.chk_learn = QCheckBox("学习人脸")
+        self.chk_learn.setToolTip("把这张照片里的人脸加入该人物的样例（仅单脸图）")
         self.chk_learn.setEnabled(False)
         bot.addWidget(self.chk_learn)
-        self.b_apply = QPushButton("✔ 应用更正到勾选项"); self.b_apply.clicked.connect(self.apply)
-        bot.addWidget(self.b_apply)
-        self.b_undo = QPushButton("↩ 撤销上次更正"); self.b_undo.clicked.connect(self.undo)
+        bot.addStretch(1)
+        self.b_undo = QPushButton("↩ 撤销上次"); self.b_undo.clicked.connect(self.undo)
         self.b_undo.setEnabled(False)
-        bot.addWidget(self.b_undo); bot.addStretch(1)
-        v.addLayout(bot)
+        bot.addWidget(self.b_undo)
+        self.b_apply = primary(QPushButton("✔ 应用更正")); self.b_apply.clicked.connect(self.apply)
+        bot.addWidget(self.b_apply)
+        v.addWidget(barf)
+
+    def _update_sel(self, *a):
+        n = sum(1 for _r, chk in self.cards if chk.isChecked())
+        self.lbl_sel.setText("已选 %d" % n)
+        for (_r, chk) in self.cards:
+            f = chk.parentWidget()
+            on = chk.isChecked()
+            if f is not None and f.property("checked") != on:
+                f.setProperty("checked", on)
+                f.style().unpolish(f); f.style().polish(f)
 
     def _browse(self):
         d = QFileDialog.getExistingDirectory(self, "选择输出目录")
@@ -191,30 +211,30 @@ class ReviewTab(QWidget):
         if self.loader is not None:
             self.loader.stop()
         self._gen += 1
-        while self.grid.count():
-            it = self.grid.takeAt(0); w = it.widget()
-            if w: w.deleteLater()
+        clear_layout(self.grid)
         self.cards = []
         self.thumb_labels = []
-        cols = 4
+        self.lbl_sel.setText("已选 0")
         jobs = []
         for i, row in enumerate(rows):
             # row: hash,src,size,mtime,category,person,year,dst,status,processed_at
             dst = row[7] or ""
-            frame = QFrame(); frame.setFrameShape(QFrame.StyledPanel)
-            cv = QVBoxLayout(frame); cv.setContentsMargins(4, 4, 4, 4)
+            frame = QFrame(); frame.setObjectName("thumbCard"); frame.setFixedWidth(176)
+            cv = QVBoxLayout(frame); cv.setContentsMargins(6, 6, 6, 6); cv.setSpacing(4)
             thumb = QLabel("加载中…"); thumb.setAlignment(Qt.AlignCenter)
-            thumb.setMinimumSize(150, 110)
-            thumb.setStyleSheet("color:#999;")
+            thumb.setFixedSize(162, 150)
+            thumb.setObjectName("thumbCaption")
             thumb.setToolTip(dst)
             cv.addWidget(thumb)
             cur = row[4] + (("/" + row[5]) if row[5] else "")
             lab = QLabel("%s\n%s · %s" % (os.path.basename(dst)[:28], cur, row[6] or ""))
-            lab.setStyleSheet("font-size:11px;color:#555;")
+            lab.setObjectName("thumbCaption")
             cv.addWidget(lab)
             chk = QCheckBox("选中")
+            chk.toggled.connect(self._update_sel)
             cv.addWidget(chk, alignment=Qt.AlignCenter)
-            self.grid.addWidget(frame, i // cols, i % cols)
+            thumb.mousePressEvent = (lambda _e, c=chk: c.toggle())   # 点缩略图即可勾选
+            self.grid.addWidget(frame)
             self.cards.append((row, chk))
             self.thumb_labels.append(thumb)
             if dst and os.path.exists(dst):

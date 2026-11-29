@@ -14,6 +14,7 @@ from PySide6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushB
                                QProgressBar, QMessageBox, QListWidgetItem, QListView)
 from ..models import IMG_EXT, DEFAULT_EXCLUDE
 from ..semantic import SemanticStore
+from .widgets import page_layout, primary, DirListBox
 
 
 def _scan_images(dirs, exclude):
@@ -130,56 +131,55 @@ class SemanticTab(QWidget):
         self._refresh_count()
 
     def _build(self):
-        v = QVBoxLayout(self)
-
-        top = QHBoxLayout()
-        top.addWidget(QLabel("图库目录："))
-        self.lst_dirs = QListWidget(); self.lst_dirs.setMaximumHeight(64)
-        top.addWidget(self.lst_dirs, 1)
-        col = QVBoxLayout()
-        b_add = QPushButton("添加…"); b_add.clicked.connect(self._add_dir); col.addWidget(b_add)
-        b_del = QPushButton("移除"); b_del.clicked.connect(self._del_dir); col.addWidget(b_del)
-        top.addLayout(col)
-        self.b_index = QPushButton("① 建立/更新语义索引")
+        v, self.header = page_layout(
+            self, "语义找图",
+            "用一句话描述画面找图（CLIP）。英文描述效果最好，如 sunset over the sea / cat on sofa / birthday cake。")
+        self.b_index = QPushButton("① 建立 / 更新索引")
+        self.b_index.setToolTip("增量：只对新增或改动过的图片重算")
         self.b_index.clicked.connect(self._start_index)
-        top.addWidget(self.b_index)
-        v.addLayout(top)
+        self.header.add_action(self.b_index)
 
-        self.pbar = QProgressBar(); v.addWidget(self.pbar)
-        self.lbl = QLabel("先对图库建一次索引（增量，改动过的才重算）；之后用一句话描述找图。"
-                          "英文描述效果最好，如 sunset over the sea / cat on sofa / birthday cake。")
-        self.lbl.setWordWrap(True); v.addWidget(self.lbl)
+        self.box = DirListBox("图库目录", "先对图库建一次索引，之后即可搜索", max_height=86)
+        self.lst_dirs = self.box.lst
+        v.addWidget(self.box)
+        self.pbar = QProgressBar(); self.pbar.setTextVisible(False); self.pbar.setFixedHeight(6)
+        v.addWidget(self.pbar)
 
-        row = QHBoxLayout()
+        row = QHBoxLayout(); row.setSpacing(8)
         self.ed = QLineEdit(); self.ed.setPlaceholderText("② 描述你要找的画面（建议英文，回车搜索）")
+        self.ed.setClearButtonEnabled(True)
+        self.ed.setObjectName("searchBox")
         self.ed.returnPressed.connect(self._search)
         row.addWidget(self.ed, 1)
         self.cmb_k = QComboBox()
         for k in (30, 60, 120):
-            self.cmb_k.addItem("Top %d" % k, k)
+            self.cmb_k.addItem("前 %d 张" % k, k)
         self.cmb_k.setCurrentIndex(1)
         row.addWidget(self.cmb_k)
-        b_go = QPushButton("🔍 找图"); b_go.clicked.connect(self._search)
+        b_go = primary(QPushButton("找图")); b_go.clicked.connect(self._search)
         row.addWidget(b_go)
         v.addLayout(row)
+        self.lbl = QLabel(""); self.lbl.setObjectName("hint"); self.lbl.setWordWrap(True)
+        v.addWidget(self.lbl)
 
         self.grid = QListWidget()
         self.grid.setViewMode(QListView.IconMode)
-        self.grid.setIconSize(QSize(144, 144))
+        self.grid.setIconSize(QSize(160, 160))
+        self.grid.setGridSize(QSize(184, 200))
         self.grid.setResizeMode(QListView.Adjust)
+        self.grid.setMovement(QListView.Static)
+        self.grid.setUniformItemSizes(True)
         self.grid.setSpacing(8)
+        self.grid.setWordWrap(True)
         self.grid.itemDoubleClicked.connect(self._open_item)
         v.addWidget(self.grid, 1)
 
     # ---------- 目录 ----------
     def _add_dir(self):
-        d = QFileDialog.getExistingDirectory(self, "选择图库目录")
-        if d and not any(self.lst_dirs.item(i).text() == d for i in range(self.lst_dirs.count())):
-            self.lst_dirs.addItem(d)
+        self.box.add_dialog()
 
     def _del_dir(self):
-        for it in self.lst_dirs.selectedItems():
-            self.lst_dirs.takeItem(self.lst_dirs.row(it))
+        self.box.remove_selected()
 
     def _refresh_count(self):
         try:

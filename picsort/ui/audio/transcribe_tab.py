@@ -7,6 +7,7 @@ from PySide6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QPushButton, Q
 from PySide6.QtCore import Qt
 from ...models import AudioConfig
 from ...audio.worker import TranscribeWorker
+from ..widgets import page_layout, card, DirListBox, TaskPanel, two_pane, fmt_eta, short_path
 
 
 class TranscribeTab(QWidget):
@@ -20,91 +21,71 @@ class TranscribeTab(QWidget):
 
     # ---------- 布局 ----------
     def _build(self):
-        v = QVBoxLayout(self)
+        root, self.header = page_layout(
+            self, "音频转写",
+            "用 faster-whisper 把音频（及视频音轨）批量转成带时间戳的文本并写入统一索引；搜索命中可直接跳到对应时刻播放。")
+        left = QWidget(); lv = QVBoxLayout(left); lv.setContentsMargins(0, 0, 0, 0); lv.setSpacing(12)
+        self.box = DirListBox("扫描目录")
+        self.lst = self.box.lst
+        lv.addWidget(self.box)
 
-        # 输入目录
-        gb_in = QGroupBox("扫描目录（递归，可多选）")
-        gi = QVBoxLayout(gb_in)
-        self.lst = QListWidget(); self.lst.setMaximumHeight(110)
-        gi.addWidget(self.lst)
-        row = QHBoxLayout()
-        b_add = QPushButton("添加目录…"); b_add.clicked.connect(self._add_dir)
-        b_del = QPushButton("移除所选"); b_del.clicked.connect(self._del_dir)
-        row.addWidget(b_add); row.addWidget(b_del); row.addStretch(1)
-        gi.addLayout(row)
-        v.addWidget(gb_in)
-
-        # 参数
-        gb_opt = QGroupBox("转写设置")
-        form = QFormLayout(gb_opt)
+        gb_opt, gv = card("转写设置")
+        form = QFormLayout(); form.setHorizontalSpacing(14); form.setVerticalSpacing(8)
         self.cmb_model = QComboBox()
         self.cmb_model.addItems(["large-v3", "large-v2", "medium", "small", "base"])
         self.cmb_model.setEditable(True)
-        form.addRow("模型：", self.cmb_model)
-
+        form.addRow("模型", self.cmb_model)
         self.cmb_lang = QComboBox()
         for code, name in [("auto", "自动检测"), ("zh", "中文"), ("en", "英语"),
                            ("ja", "日语"), ("ko", "韩语"), ("yue", "粤语")]:
             self.cmb_lang.addItem(name, code)
-        form.addRow("语言：", self.cmb_lang)
-
+        form.addRow("语言", self.cmb_lang)
         self.cmb_dev = QComboBox()
         for code, name in [("auto", "自动(优先GPU)"), ("cuda", "强制GPU"), ("cpu", "CPU")]:
             self.cmb_dev.addItem(name, code)
-        form.addRow("计算设备：", self.cmb_dev)
-
-        self.chk_video = QCheckBox("同时转写视频文件里的音轨(mp4/mov 等)")
-        form.addRow("", self.chk_video)
-        self.chk_vad = QCheckBox("VAD 去静音(更快更干净)")
-        form.addRow("", self.chk_vad)
-        self.chk_diar = QCheckBox("说话人分离(转写文本带 [S1]/[S2] 标签)")
-        self.chk_diar.setToolTip("需要 pip install pyannote.audio，且设置 HF_TOKEN "
-                                 "环境变量并在 HuggingFace 同意模型条款。不可用时自动跳过。")
-        form.addRow("", self.chk_diar)
-
-        row_out = QHBoxLayout()
-        self.ed_out = QLineEdit(); self.ed_out.setPlaceholderText("留空=转写文件放到各目录下的 _ASR转写 子文件夹")
-        b_out = QPushButton("选择…"); b_out.clicked.connect(self._pick_out)
-        row_out.addWidget(self.ed_out, 1); row_out.addWidget(b_out)
-        form.addRow("转写输出目录：", row_out)
-
-        ftypes = QHBoxLayout()
-        self.chk_txt = QCheckBox("生成 .txt 纯文本"); self.chk_srt = QCheckBox("生成 .srt 带时间戳字幕")
-        ftypes.addWidget(self.chk_txt); ftypes.addWidget(self.chk_srt); ftypes.addStretch(1)
-        form.addRow("产物：", ftypes)
-
+        form.addRow("计算设备", self.cmb_dev)
         self.cmb_mode = QComboBox()
         self.cmb_mode.addItem("增量(只转新增/改动)", "incremental")
         self.cmb_mode.addItem("全量重转(忽略历史)", "overwrite")
-        form.addRow("运行模式：", self.cmb_mode)
-        v.addWidget(gb_opt)
+        form.addRow("运行模式", self.cmb_mode)
+        gv.addLayout(form)
+        self.chk_video = QCheckBox("同时转写视频文件里的音轨(mp4/mov 等)")
+        self.chk_vad = QCheckBox("VAD 去静音(更快更干净)")
+        self.chk_diar = QCheckBox("说话人分离(转写文本带 [S1]/[S2] 标签)")
+        self.chk_diar.setToolTip("需要 pip install pyannote.audio，且设置 HF_TOKEN "
+                                 "环境变量并在 HuggingFace 同意模型条款。不可用时自动跳过。")
+        for c in (self.chk_video, self.chk_vad, self.chk_diar):
+            gv.addWidget(c)
+        lv.addWidget(gb_opt)
 
-        # 控制 + 进度
-        bar = QHBoxLayout()
-        self.b_start = QPushButton("▶ 开始转写并建索引"); self.b_start.clicked.connect(self.start)
-        self.b_stop = QPushButton("■ 停止"); self.b_stop.clicked.connect(self.stop); self.b_stop.setEnabled(False)
-        bar.addWidget(self.b_start); bar.addWidget(self.b_stop); bar.addStretch(1)
-        v.addLayout(bar)
+        gb_out, ov = card("输出")
+        ftypes = QHBoxLayout()
+        self.chk_txt = QCheckBox("生成 .txt 纯文本"); self.chk_srt = QCheckBox("生成 .srt 字幕")
+        ftypes.addWidget(self.chk_txt); ftypes.addWidget(self.chk_srt); ftypes.addStretch(1)
+        ov.addLayout(ftypes)
+        row_out = QHBoxLayout()
+        self.ed_out = QLineEdit(); self.ed_out.setPlaceholderText("留空 = 各目录下的 _ASR转写 子文件夹")
+        b_out = QPushButton("浏览…"); b_out.clicked.connect(self._pick_out)
+        row_out.addWidget(self.ed_out, 1); row_out.addWidget(b_out)
+        ov.addLayout(row_out)
+        lv.addWidget(gb_out); lv.addStretch(1)
 
-        self.lbl_phase = QLabel("就绪"); v.addWidget(self.lbl_phase)
-        self.pbar = QProgressBar(); v.addWidget(self.pbar)
-        self.lbl_stat = QLabel(""); v.addWidget(self.lbl_stat)
-        v.addWidget(QLabel("日志："))
-        self.log = QPlainTextEdit(); self.log.setReadOnly(True); self.log.setMaximumBlockCount(5000)
-        v.addWidget(self.log, 1)
+        self.task = TaskPanel("▶ 开始转写并建索引")
+        self.b_start, self.b_stop = self.task.b_start, self.task.b_stop
+        self.lbl_phase, self.pbar, self.lbl_stat, self.log = (
+            self.task.lbl_phase, self.task.pbar, self.task.lbl_stat, self.task.log)
+        self.b_start.clicked.connect(self.start); self.b_stop.clicked.connect(self.stop)
+        root.addWidget(two_pane(left, self.task), 1)
 
     # ---------- 目录 ----------
     def _add_dir(self):
-        d = QFileDialog.getExistingDirectory(self, "选择要扫描的目录")
-        if d and not self._has(d):
-            self.lst.addItem(d)
+        self.box.add_dialog()
 
     def _del_dir(self):
-        for it in self.lst.selectedItems():
-            self.lst.takeItem(self.lst.row(it))
+        self.box.remove_selected()
 
     def _has(self, d):
-        return any(self.lst.item(i).text() == d for i in range(self.lst.count()))
+        return d in self.box.dirs()
 
     def _pick_out(self):
         d = QFileDialog.getExistingDirectory(self, "选择转写输出目录")
@@ -114,8 +95,7 @@ class TranscribeTab(QWidget):
     # ---------- 配置读写 ----------
     def _load_cfg(self):
         c = self.state.audio_cfg
-        for d in c.inputs:
-            self.lst.addItem(d)
+        self.box.set_dirs(c.inputs)
         i = self.cmb_model.findText(c.model)
         if i >= 0:
             self.cmb_model.setCurrentIndex(i)
@@ -139,7 +119,7 @@ class TranscribeTab(QWidget):
 
     def _collect_cfg(self) -> AudioConfig:
         c = self.state.audio_cfg
-        c.inputs = [self.lst.item(i).text() for i in range(self.lst.count())]
+        c.inputs = self.box.dirs()
         c.model = self.cmb_model.currentText().strip() or "large-v3"
         c.language = self.cmb_lang.currentData()
         c.device = self.cmb_dev.currentData()
@@ -166,7 +146,7 @@ class TranscribeTab(QWidget):
         self.b_start.setEnabled(False); self.b_stop.setEnabled(True)
         self.start_ts = time.time()
         self.worker = TranscribeWorker(cfg, self.state.audio_db, self.state.asr_model_dir)
-        self.worker.sig_phase.connect(lambda s: self.lbl_phase.setText("阶段：" + s))
+        self.worker.sig_phase.connect(self.lbl_phase.setText)
         self.worker.sig_log.connect(lambda lv, m: self.log.appendPlainText("[%s] %s" % (lv, m)))
         self.worker.sig_prog.connect(self.on_prog)
         self.worker.sig_done.connect(self.on_done)
@@ -216,11 +196,7 @@ class TranscribeTab(QWidget):
 
 
 def _short(p, n=44):
-    return p if len(p) <= n else "…" + p[-n:]
+    return short_path(p, n)
 
 
-def _fmt_eta(sec):
-    sec = int(sec)
-    if sec >= 3600:
-        return "%d:%02d:%02d" % (sec // 3600, (sec % 3600) // 60, sec % 60)
-    return "%02d:%02d" % (sec // 60, sec % 60)
+_fmt_eta = fmt_eta
